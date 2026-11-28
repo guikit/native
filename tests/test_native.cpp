@@ -290,6 +290,21 @@ void main() {
                 const Gradient radGrad = Gradient::Radial(Color::Hex(0x38BDF8FF), Color::Hex(0x1E3A8AFF));
                 glCanvas.DrawGradientRoundRect(Rect(220.0f, 150.0f, 140.0f, 44.0f), 10.0f, linGrad, Color::Transparent(), 1.5f, &bdrGrad);
                 glCanvas.DrawGradientRoundRect(Rect(220.0f, 205.0f, 140.0f, 44.0f), 10.0f, radGrad, Color(255, 255, 255, 90), 1.0f);
+                // Multi-row (>64 cmds) instanced gradient batch: covers full + partial RGBA32F data-texture rows,
+                // batch coalescing (count > 1), and stroke-only Luminous border early-discard path.
+                const Gradient noFillGrad{};
+                for (keel::i32 gi = 0; gi < 70; ++gi) {
+                    const keel::f32 gx = 8.0f + keel::as<keel::f32>(gi % 14) * 26.0f;
+                    const keel::f32 gy = 256.0f + keel::as<keel::f32>(gi / 14) * 8.0f;
+                    const Rect r(gx, gy, 22.0f, 6.0f);
+                    if ((gi % 3) == 0) {
+                        glCanvas.DrawGradientRoundRect(r, 3.0f, noFillGrad, Color::Transparent(), 1.25f, &bdrGrad);
+                    } else if ((gi % 3) == 1) {
+                        glCanvas.DrawGradientRoundRect(r, 3.0f, linGrad, Color::Transparent(), 1.0f, &bdrGrad);
+                    } else {
+                        glCanvas.DrawGradientRoundRect(r, 3.0f, radGrad, Color(255, 255, 255, 90), 1.0f);
+                    }
+                }
                 CHECK(glCanvas.SupportsBackdropBlur());
                 glCanvas.End();
                 nativeWin->SwapBuffers();

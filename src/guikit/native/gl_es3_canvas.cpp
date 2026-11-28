@@ -746,15 +746,43 @@ void main() {
 }
 )GLSL";
 
+static constexpr const char* kGradVertBody = R"GLSL(
+uniform vec2 u_Viewport;
+uniform highp int u_FirstGrad;
+uniform highp sampler2D u_GradData;
+
+out vec2 v_LocalPx;
+out vec2 v_HalfSize;
+out vec2 v_ScreenPx;
+flat out highp int v_GradIdx;
+
+void main() {
+    highp int gradIdx = u_FirstGrad + gl_InstanceID;
+    highp int row = gradIdx >> 6;
+    highp int baseX = (gradIdx & 63) << 4;
+    vec4 rect = texelFetch(u_GradData, ivec2(baseX, row), 0);
+
+    vec2 corner = vec2(
+        (gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4) ? 1.0 : 0.0,
+        (gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5) ? 1.0 : 0.0
+    );
+    float pad = 2.0;
+    vec2 pos = rect.xy - vec2(pad) + corner * (rect.zw + vec2(pad * 2.0));
+    vec2 center = rect.xy + rect.zw * 0.5;
+    v_LocalPx = pos - center;
+    v_HalfSize = rect.zw * 0.5;
+    v_ScreenPx = pos;
+    v_GradIdx = gradIdx;
+    vec2 ndc = vec2(
+        (pos.x / max(u_Viewport.x, 1.0)) * 2.0 - 1.0,
+        1.0 - (pos.y / max(u_Viewport.y, 1.0)) * 2.0
+    );
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}
+)GLSL";
+
 static constexpr const char* kGradFragBody = R"GLSL(
-uniform vec4 u_FillStops[4];
-uniform vec4 u_FillOffsets; // x=o0, y=o1, z=o2, w=o3
-uniform vec4 u_FillGeom;    // xy=startUV, zw=endUV (or x=radius for radial)
-uniform vec4 u_FillMeta;    // x=stopCount, y=isRadial, z=radiusPx, w=strokeWidthPx
-uniform vec4 u_StrokeStops[4];
-uniform vec4 u_StrokeOffsets;
-uniform vec4 u_StrokeGeom;
-uniform vec4 u_StrokeMeta;  // x=stopCount (0=solid u_StrokeStops[0]), y=isRadial, z=hasFill, w=hasStroke
+uniform highp sampler2D u_GradData;
 uniform int u_ClipCount;
 uniform vec4 u_ClipRects[4];
 uniform vec4 u_ClipRadii;
@@ -762,6 +790,7 @@ uniform vec4 u_ClipRadii;
 in vec2 v_LocalPx;
 in vec2 v_HalfSize;
 in vec2 v_ScreenPx;
+flat in highp int v_GradIdx;
 
 out vec4 FragColor;
 
@@ -819,6 +848,10 @@ float interleavedNoise(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
+vec4 fetchGrad(highp int baseX, highp int row, highp int slot) {
+    return texelFetch(u_GradData, ivec2(baseX + slot, row), 0);
+}
+
 void main() {
     float clipCov = 1.0;
     if (u_ClipCount > 0) {
@@ -826,27 +859,51 @@ void main() {
         if (clipCov <= 0.001) discard;
     }
 
-    float r = min(u_FillMeta.z, min(v_HalfSize.x, v_HalfSize.y));
+    highp int row = v_GradIdx >> 6;
+    highp int baseX = (v_GradIdx & 63) << 4;
+    vec4 fillMeta = fetchGrad(baseX, row, 1);
+
+    float r = min(fillMeta.z, min(v_HalfSize.x, v_HalfSize.y));
     float d = sdRoundedBox(v_LocalPx, v_HalfSize, r);
     float outerCov = 1.0 - smoothstep(-0.65, 0.65, d);
     if (outerCov <= 0.001) discard;
 
+    vec4 strokeMeta = fetchGrad(baseX, row, 8);
+    float bw = fillMeta.w;
+    bool hasFill = (strokeMeta.z > 0.5);
+    bool hasStroke = (bw > 0.0 && strokeMeta.w > 0.5);
+    float borderCov = 0.0;
+    if (hasStroke) {
+        float innerCov = 1.0 - smoothstep(-0.65, 0.65, d + bw);
+        borderCov = clamp(outerCov - innerCov, 0.0, 1.0);
+    }
+    if (!hasFill && borderCov <= 0.001) discard;
+
     vec2 uv = (v_LocalPx + v_HalfSize) / max(v_HalfSize * 2.0, vec2(1.0));
     vec4 fillCol = vec4(0.0);
-    if (u_StrokeMeta.z > 0.5) {
-        float ft = evalGradT(uv, u_FillGeom, u_FillMeta.y);
-        fillCol = evalStops(ft, u_FillStops[0], u_FillStops[1], u_FillStops[2], u_FillStops[3], u_FillOffsets, u_FillMeta.x);
+    if (hasFill) {
+        vec4 fillGeom = fetchGrad(baseX, row, 2);
+        vec4 fillOff  = fetchGrad(baseX, row, 3);
+        vec4 s0       = fetchGrad(baseX, row, 4);
+        vec4 s1       = (fillMeta.x > 1.5) ? fetchGrad(baseX, row, 5) : s0;
+        vec4 s2       = (fillMeta.x > 2.5) ? fetchGrad(baseX, row, 6) : s1;
+        vec4 s3       = (fillMeta.x > 3.5) ? fetchGrad(baseX, row, 7) : s2;
+        float ft = evalGradT(uv, fillGeom, fillMeta.y);
+        fillCol = evalStops(ft, s0, s1, s2, s3, fillOff, fillMeta.x);
     }
 
     vec4 outCol = vec4(fillCol.rgb, fillCol.a * outerCov);
-    float bw = u_FillMeta.w;
-    if (bw > 0.0 && u_StrokeMeta.w > 0.5) {
-        float innerCov = 1.0 - smoothstep(-0.65, 0.65, d + bw);
-        float borderCov = clamp(outerCov - innerCov, 0.0, 1.0);
-        vec4 strokeCol = u_StrokeStops[0];
-        if (u_StrokeMeta.x > 1.5) {
-            float st = evalGradT(uv, u_StrokeGeom, u_StrokeMeta.y);
-            strokeCol = evalStops(st, u_StrokeStops[0], u_StrokeStops[1], u_StrokeStops[2], u_StrokeStops[3], u_StrokeOffsets, u_StrokeMeta.x);
+    if (borderCov > 0.001) {
+        vec4 st0 = fetchGrad(baseX, row, 11);
+        vec4 strokeCol = st0;
+        if (strokeMeta.x > 1.5) {
+            vec4 strokeGeom = fetchGrad(baseX, row, 9);
+            vec4 strokeOff  = fetchGrad(baseX, row, 10);
+            vec4 st1        = fetchGrad(baseX, row, 12);
+            vec4 st2        = (strokeMeta.x > 2.5) ? fetchGrad(baseX, row, 13) : st1;
+            vec4 st3        = (strokeMeta.x > 3.5) ? fetchGrad(baseX, row, 14) : st2;
+            float st = evalGradT(uv, strokeGeom, strokeMeta.y);
+            strokeCol = evalStops(st, st0, st1, st2, st3, strokeOff, strokeMeta.x);
         }
         // Standard premultiplied-alpha Porter-Duff "stroke over fill"
         vec4 src = vec4(strokeCol.rgb * (strokeCol.a * borderCov), strokeCol.a * borderCov);
@@ -1256,15 +1313,15 @@ struct GlEs3Canvas::Impl {
         keel::f32 effScale{1.0f};
     };
 
-    struct GradientDrawCmd {
-        Rect rectPx{};
-        keel::f32 radiusPx{0.0f};
-        keel::f32 strokeWidthPx{0.0f};
-        Gradient fill{};
-        Color strokeColor{0, 0, 0, 0};
-        Gradient strokeGradient{};
-        bool hasFill{false};
-        bool hasStrokeGradient{false};
+    // Packed GPU gradient payload: 16 RGBA32F texels (64 floats = 256 bytes) per gradient rect,
+    // laid out 64 commands per row in a 1024 x H RGBA32F data texture (GL 3.3 / ES 3.0 / WebGL 2.0 core).
+    static constexpr keel::u32 kGradTexelsPerCmd   = 16u;
+    static constexpr keel::u32 kGradCmdsPerRow     = 64u;
+    static constexpr keel::u32 kGradTexWidth       = kGradTexelsPerCmd * kGradCmdsPerRow;
+    static constexpr keel::u32 kMaxGradCmdsPerFlush = 16384u;
+
+    struct PackedGradCmd {
+        keel::f32 data[kGradTexelsPerCmd * 4u]{};
     };
 
     struct DrawBatch {
@@ -1337,19 +1394,18 @@ struct GlEs3Canvas::Impl {
     GLint glassLocClipRects{-1};
     GLint glassLocClipRadii{-1};
 
-    // Lazy single-pass GPU gradient rounded-rect program (zero FBO, zero cost when unused)
+    // Lazy instanced GPU gradient rounded-rect pipeline (3-slot RGBA32F data-texture ring + texelFetch)
+    static constexpr keel::u32 kGradTexRingSize = 3u;
     bool gradInitFailed{false};
+    bool gradReadyThisFlush{false};
     GLuint gradProg{0};
+    GLuint gradDataTex[kGradTexRingSize]{};
+    keel::u32 gradDataTexHeight[kGradTexRingSize]{};
+    keel::u32 gradDataTexSlot{0u};
+    GLuint activeGradDataTex{0u};
     GLint gradLocViewport{-1};
-    GLint gradLocRect{-1};
-    GLint gradLocFillStops{-1};
-    GLint gradLocFillOffsets{-1};
-    GLint gradLocFillGeom{-1};
-    GLint gradLocFillMeta{-1};
-    GLint gradLocStrokeStops{-1};
-    GLint gradLocStrokeOffsets{-1};
-    GLint gradLocStrokeGeom{-1};
-    GLint gradLocStrokeMeta{-1};
+    GLint gradLocFirst{-1};
+    GLint gradLocData{-1};
     GLint gradLocClipCount{-1};
     GLint gradLocClipRects{-1};
     GLint gradLocClipRadii{-1};
@@ -1367,7 +1423,7 @@ struct GlEs3Canvas::Impl {
     keel::Array<QuadInstance> frameQuads;
     keel::Array<TriVertex> frameTris;
     keel::Array<GlassDrawCmd> frameGlass;
-    keel::Array<GradientDrawCmd> frameGrads;
+    keel::Array<PackedGradCmd> frameGrads;
     keel::Array<DrawBatch> drawBatches;
     keel::Array<RoundedClipSnapshot> roundedClipTable;
     ScissorState curScissor{};
@@ -1661,15 +1717,32 @@ struct GlEs3Canvas::Impl {
 
     void ReleaseGlassAll() noexcept {
         ReleaseGlassFbos();
-        if (gl.DeleteVertexArrays && emptyVao != 0u) gl.DeleteVertexArrays(1, &emptyVao);
         if (gl.DeleteProgram) {
             if (kawaseDownProg != 0u) gl.DeleteProgram(kawaseDownProg);
             if (kawaseUpProg != 0u) gl.DeleteProgram(kawaseUpProg);
             if (blitProg != 0u) gl.DeleteProgram(blitProg);
             if (glassProg != 0u) gl.DeleteProgram(glassProg);
-            if (gradProg != 0u) gl.DeleteProgram(gradProg);
         }
-        emptyVao = kawaseDownProg = kawaseUpProg = blitProg = glassProg = gradProg = 0u;
+        kawaseDownProg = kawaseUpProg = blitProg = glassProg = 0u;
+    }
+
+    void ReleaseGradResources() noexcept {
+        if (gl.DeleteTextures) {
+            for (keel::u32 i = 0u; i < kGradTexRingSize; ++i) {
+                if (gradDataTex[i] != 0u) {
+                    gl.DeleteTextures(1, &gradDataTex[i]);
+                }
+                gradDataTex[i] = 0u;
+                gradDataTexHeight[i] = 0u;
+            }
+        }
+        if (gl.DeleteProgram && gradProg != 0u) {
+            gl.DeleteProgram(gradProg);
+        }
+        gradDataTexSlot = 0u;
+        activeGradDataTex = 0u;
+        gradProg = 0u;
+        gradReadyThisFlush = false;
     }
 
     [[nodiscard]] bool EnsureGradProgram() noexcept {
@@ -1677,28 +1750,102 @@ struct GlEs3Canvas::Impl {
         if (emptyVao == 0u) {
             gl.GenVertexArrays(1, &emptyVao);
         }
-        if (gradProg != 0u) return true;
-        gradProg = LinkProgram(gl, isDesktopGl, kGlassVertBody, kGradFragBody);
         if (gradProg == 0u) {
-            gradInitFailed = true;
+            gradProg = LinkProgram(gl, isDesktopGl, kGradVertBody, kGradFragBody);
+            if (gradProg == 0u) {
+                gradInitFailed = true;
+                return false;
+            }
+            gradLocViewport = gl.GetUniformLocation(gradProg, "u_Viewport");
+            gradLocFirst = gl.GetUniformLocation(gradProg, "u_FirstGrad");
+            gradLocData = gl.GetUniformLocation(gradProg, "u_GradData");
+            gradLocClipCount = gl.GetUniformLocation(gradProg, "u_ClipCount");
+            gradLocClipRects = gl.GetUniformLocation(gradProg, "u_ClipRects[0]");
+            if (gradLocClipRects < 0) gradLocClipRects = gl.GetUniformLocation(gradProg, "u_ClipRects");
+            gradLocClipRadii = gl.GetUniformLocation(gradProg, "u_ClipRadii");
+        }
+        if (gradDataTex[0] == 0u) {
+            gl.GenTextures(keel::as<GLsizei>(kGradTexRingSize), gradDataTex);
+            gl.ActiveTexture(kGlTexture0);
+            for (keel::u32 i = 0u; i < kGradTexRingSize; ++i) {
+                gl.BindTexture(kGlTexture2D, gradDataTex[i]);
+                gl.TexParameteri(kGlTexture2D, kGlTextureMinFilter, keel::as<GLint>(kGlNearest));
+                gl.TexParameteri(kGlTexture2D, kGlTextureMagFilter, keel::as<GLint>(kGlNearest));
+                gl.TexParameteri(kGlTexture2D, kGlTextureWrapS, keel::as<GLint>(kGlClampToEdge));
+                gl.TexParameteri(kGlTexture2D, kGlTextureWrapT, keel::as<GLint>(kGlClampToEdge));
+                gradDataTexHeight[i] = 0u;
+            }
+            gl.BindTexture(kGlTexture2D, 0u);
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool UploadGradDataTexture() noexcept {
+        if (frameGrads.empty()) {
+            activeGradDataTex = 0u;
             return false;
         }
-        gradLocViewport = gl.GetUniformLocation(gradProg, "u_Viewport");
-        gradLocRect = gl.GetUniformLocation(gradProg, "u_Rect");
-        gradLocFillStops = gl.GetUniformLocation(gradProg, "u_FillStops[0]");
-        if (gradLocFillStops < 0) gradLocFillStops = gl.GetUniformLocation(gradProg, "u_FillStops");
-        gradLocFillOffsets = gl.GetUniformLocation(gradProg, "u_FillOffsets");
-        gradLocFillGeom = gl.GetUniformLocation(gradProg, "u_FillGeom");
-        gradLocFillMeta = gl.GetUniformLocation(gradProg, "u_FillMeta");
-        gradLocStrokeStops = gl.GetUniformLocation(gradProg, "u_StrokeStops[0]");
-        if (gradLocStrokeStops < 0) gradLocStrokeStops = gl.GetUniformLocation(gradProg, "u_StrokeStops");
-        gradLocStrokeOffsets = gl.GetUniformLocation(gradProg, "u_StrokeOffsets");
-        gradLocStrokeGeom = gl.GetUniformLocation(gradProg, "u_StrokeGeom");
-        gradLocStrokeMeta = gl.GetUniformLocation(gradProg, "u_StrokeMeta");
-        gradLocClipCount = gl.GetUniformLocation(gradProg, "u_ClipCount");
-        gradLocClipRects = gl.GetUniformLocation(gradProg, "u_ClipRects[0]");
-        if (gradLocClipRects < 0) gradLocClipRects = gl.GetUniformLocation(gradProg, "u_ClipRects");
-        gradLocClipRadii = gl.GetUniformLocation(gradProg, "u_ClipRadii");
+        if (!EnsureGradProgram()) {
+            activeGradDataTex = 0u;
+            return false;
+        }
+        gradDataTexSlot = (gradDataTexSlot + 1u) % kGradTexRingSize;
+        const GLuint dstTex = gradDataTex[gradDataTexSlot];
+        if (dstTex == 0u) {
+            activeGradDataTex = 0u;
+            return false;
+        }
+        keel::u32& dstHeight = gradDataTexHeight[gradDataTexSlot];
+        const keel::u32 count = keel::as<keel::u32>(frameGrads.size());
+        const keel::u32 rowsNeeded = (count + kGradCmdsPerRow - 1u) / kGradCmdsPerRow;
+        gl.ActiveTexture(kGlTexture0);
+        gl.BindTexture(kGlTexture2D, dstTex);
+        gl.PixelStorei(kGlUnpackAlignment, 4);
+        if (rowsNeeded > dstHeight) {
+            const keel::u32 newH = keel::max<keel::u32>(rowsNeeded, keel::max<keel::u32>(4u, dstHeight * 2u));
+            gl.TexImage2D(
+                kGlTexture2D,
+                0,
+                keel::as<GLint>(kGlRgba32f),
+                keel::as<GLsizei>(kGradTexWidth),
+                keel::as<GLsizei>(newH),
+                0,
+                kGlRgba,
+                kGlFloat,
+                nullptr
+            );
+            dstHeight = newH;
+        }
+        const keel::u32 fullRows = count / kGradCmdsPerRow;
+        if (fullRows > 0u) {
+            gl.TexSubImage2D(
+                kGlTexture2D,
+                0,
+                0,
+                0,
+                keel::as<GLsizei>(kGradTexWidth),
+                keel::as<GLsizei>(fullRows),
+                kGlRgba,
+                kGlFloat,
+                frameGrads.data()
+            );
+        }
+        const keel::u32 rem = count % kGradCmdsPerRow;
+        if (rem > 0u) {
+            gl.TexSubImage2D(
+                kGlTexture2D,
+                0,
+                0,
+                keel::as<GLint>(fullRows),
+                keel::as<GLsizei>(rem * kGradTexelsPerCmd),
+                1,
+                kGlRgba,
+                kGlFloat,
+                frameGrads.data() + keel::as<keel::usize>(fullRows) * kGradCmdsPerRow
+            );
+        }
+        gl.BindTexture(kGlTexture2D, 0u);
+        activeGradDataTex = dstTex;
         return true;
     }
 
@@ -2048,6 +2195,11 @@ struct GlEs3Canvas::Impl {
         ReleaseGpuPassCaches();
         ReleaseImageCache();
         ReleaseGlassAll();
+        ReleaseGradResources();
+        if (gl.DeleteVertexArrays && emptyVao != 0u) {
+            gl.DeleteVertexArrays(1, &emptyVao);
+            emptyVao = 0u;
+        }
         if (timerQueriesSupported && gl.DeleteQueries) {
             gl.DeleteQueries(keel::as<GLsizei>(kTimerQueryCount), timerQueries);
         }
@@ -2300,6 +2452,7 @@ struct GlEs3Canvas::Impl {
             frameQuads.clear();
             frameTris.clear();
             frameGlass.clear();
+            frameGrads.clear();
             drawBatches.clear();
             return;
         }
@@ -2326,6 +2479,7 @@ struct GlEs3Canvas::Impl {
                 frameTris.size() * sizeof(TriVertex)
             );
         }
+        gradReadyThisFlush = !frameGrads.empty() && UploadGradDataTexture();
 
         struct ReplayState {
             Impl& impl;
@@ -2553,19 +2707,23 @@ struct GlEs3Canvas::Impl {
 
             keel::u16 gradClipIdx{0xFFFFu};
 
-            // TODO(gl_es3_canvas): Upgrade GradientDrawCmd replay from per-rect uniform draws
-            // to instanced VBO batching if profiling ever shows hundreds of gradient rects per frame
-            // (e.g. dense gradient table cells on WebGL 2.0 / embedded GPUs).
             void ReplayGradient(const DrawBatch& b) noexcept {
-                if (b.first >= impl.frameGrads.size() || !impl.EnsureGradProgram()) {
+                if (!impl.gradReadyThisFlush || b.first >= impl.frameGrads.size() || b.count == 0u) {
                     return;
                 }
-                const GradientDrawCmd& cmd = impl.frameGrads[b.first];
                 SetBlend(false, 0u);
                 if (prog != impl.gradProg) {
                     impl.gl.UseProgram(impl.gradProg);
                     impl.gl.Uniform2f(impl.gradLocViewport, vpW, vpH);
+                    if (impl.gradLocData >= 0) {
+                        impl.gl.Uniform1i(impl.gradLocData, 0);
+                    }
                     prog = impl.gradProg;
+                }
+                if (tex != impl.activeGradDataTex) {
+                    impl.gl.ActiveTexture(kGlTexture0);
+                    impl.gl.BindTexture(kGlTexture2D, impl.activeGradDataTex);
+                    tex = impl.activeGradDataTex;
                 }
                 if (b.roundedClipIdx != gradClipIdx) {
                     const keel::usize idx = (b.roundedClipIdx < impl.roundedClipTable.size()) ? b.roundedClipIdx : 0u;
@@ -2577,70 +2735,14 @@ struct GlEs3Canvas::Impl {
                     );
                     gradClipIdx = b.roundedClipIdx;
                 }
-
-                auto packStops = [](const Gradient& g, keel::f32 outColors[16], keel::f32 outOffsets[4]) noexcept {
-                    const keel::u8 n = (g.stopCount > 4u) ? 4u : g.stopCount;
-                    for (keel::usize i = 0u; i < 4u; ++i) {
-                        const GradientStop& s = (i < n) ? g.stops[i] : g.stops[(n > 0u) ? (n - 1u) : 0u];
-                        outColors[i * 4u + 0u] = s.color.r / 255.0f;
-                        outColors[i * 4u + 1u] = s.color.g / 255.0f;
-                        outColors[i * 4u + 2u] = s.color.b / 255.0f;
-                        outColors[i * 4u + 3u] = s.color.a / 255.0f;
-                        outOffsets[i] = s.offset;
-                    }
-                };
-
-                keel::f32 fCols[16]{};
-                keel::f32 fOff[4]{0.0f, 1.0f, 1.0f, 1.0f};
-                if (cmd.hasFill) {
-                    packStops(cmd.fill, fCols, fOff);
+                if (impl.gradLocFirst >= 0) {
+                    impl.gl.Uniform1i(impl.gradLocFirst, keel::as<GLint>(b.first));
                 }
-                impl.gl.Uniform4f(impl.gradLocRect, cmd.rectPx.x, cmd.rectPx.y, cmd.rectPx.w, cmd.rectPx.h);
-                impl.gl.Uniform4fv(impl.gradLocFillStops, 4, fCols);
-                impl.gl.Uniform4f(impl.gradLocFillOffsets, fOff[0], fOff[1], fOff[2], fOff[3]);
-                impl.gl.Uniform4f(impl.gradLocFillGeom, cmd.fill.start.x, cmd.fill.start.y, cmd.fill.end.x, cmd.fill.end.y);
-                impl.gl.Uniform4f(
-                    impl.gradLocFillMeta,
-                    keel::as<keel::f32>(cmd.fill.stopCount),
-                    (cmd.fill.kind == GradientKind::Radial) ? 1.0f : 0.0f,
-                    cmd.radiusPx,
-                    cmd.strokeWidthPx
-                );
-
-                keel::f32 sCols[16]{};
-                keel::f32 sOff[4]{0.0f, 1.0f, 1.0f, 1.0f};
-                const bool hasStroke = (cmd.strokeWidthPx > 0.0f) &&
-                    (cmd.hasStrokeGradient || cmd.strokeColor.a > 0u);
-                if (cmd.hasStrokeGradient) {
-                    packStops(cmd.strokeGradient, sCols, sOff);
-                } else {
-                    sCols[0] = cmd.strokeColor.r / 255.0f;
-                    sCols[1] = cmd.strokeColor.g / 255.0f;
-                    sCols[2] = cmd.strokeColor.b / 255.0f;
-                    sCols[3] = cmd.strokeColor.a / 255.0f;
-                }
-                impl.gl.Uniform4fv(impl.gradLocStrokeStops, 4, sCols);
-                impl.gl.Uniform4f(impl.gradLocStrokeOffsets, sOff[0], sOff[1], sOff[2], sOff[3]);
-                impl.gl.Uniform4f(
-                    impl.gradLocStrokeGeom,
-                    cmd.strokeGradient.start.x,
-                    cmd.strokeGradient.start.y,
-                    cmd.strokeGradient.end.x,
-                    cmd.strokeGradient.end.y
-                );
-                impl.gl.Uniform4f(
-                    impl.gradLocStrokeMeta,
-                    cmd.hasStrokeGradient ? keel::as<keel::f32>(cmd.strokeGradient.stopCount) : 0.0f,
-                    (cmd.hasStrokeGradient && cmd.strokeGradient.kind == GradientKind::Radial) ? 1.0f : 0.0f,
-                    cmd.hasFill ? 1.0f : 0.0f,
-                    hasStroke ? 1.0f : 0.0f
-                );
-
                 if (vao != impl.emptyVao) {
                     impl.gl.BindVertexArray(impl.emptyVao);
                     vao = impl.emptyVao;
                 }
-                impl.gl.DrawArrays(kGlTriangles, 0, 6);
+                impl.gl.DrawArraysInstanced(kGlTriangles, 0, 6, keel::as<GLsizei>(b.count));
             }
         } state{*this, keel::as<keel::f32>(fbWidth), keel::as<keel::f32>(fbHeight)};
 
@@ -3178,6 +3280,7 @@ void GlEs3Canvas::Begin(keel::u32 width, keel::u32 height, keel::f32 scale) {
     m_impl->curRoundedClipIdx = 0u;
     m_impl->activeGpuPassesThisFrame = 0u;
     m_impl->usedGlassThisFrame = false;
+    m_impl->gradReadyThisFlush = false;
     m_impl->renderingToSceneFbo = false;
     m_impl->blurValid = false;
     m_impl->backdropDirtyAny = false;
@@ -3465,22 +3568,85 @@ void GlEs3Canvas::DrawGradientRoundRect(
 
     const keel::f32 rPx = keel::clamp(radius * eff, 0.0f, keel::min(pr.w, pr.h) * 0.5f);
     const keel::f32 swPx = hasStroke ? keel::max(1.0f, strokeWidth * eff) : 0.0f;
-    const keel::u16 clipIdx = m_impl->EffectiveRoundedClipIdx(
-        Rect(pr.x - 2.0f, pr.y - 2.0f, pr.w + 4.0f, pr.h + 4.0f)
-    );
-    const keel::u32 gIdx = keel::as<keel::u32>(m_impl->frameGrads.size());
-    Impl::GradientDrawCmd cmd{};
-    cmd.rectPx = pr;
-    cmd.radiusPx = rPx;
-    cmd.strokeWidthPx = swPx;
-    cmd.fill = fill;
-    cmd.strokeColor = stroke;
-    if (hasStrokeGrad) {
-        cmd.strokeGradient = *strokeGradient;
+    const Rect gradBounds(pr.x - 2.0f, pr.y - 2.0f, pr.w + 4.0f, pr.h + 4.0f);
+
+    if (m_impl->frameGrads.size() >= Impl::kMaxGradCmdsPerFlush) {
+        m_impl->FlushAll();
     }
-    cmd.hasFill = hasFill;
-    cmd.hasStrokeGradient = hasStrokeGrad;
-    m_impl->frameGrads.push_back(cmd);
+    const keel::u16 clipIdx = m_impl->EffectiveRoundedClipIdx(gradBounds);
+
+    auto packStopsInto = [](const Gradient& g, keel::f32* outStops, keel::f32* outOffsets) noexcept {
+        const keel::u8 n = (g.stopCount > 4u) ? 4u : g.stopCount;
+        for (keel::usize i = 0u; i < 4u; ++i) {
+            const GradientStop& s = (i < n) ? g.stops[i] : g.stops[(n > 0u) ? (n - 1u) : 0u];
+            outStops[i * 4u + 0u] = s.color.r / 255.0f;
+            outStops[i * 4u + 1u] = s.color.g / 255.0f;
+            outStops[i * 4u + 2u] = s.color.b / 255.0f;
+            outStops[i * 4u + 3u] = s.color.a / 255.0f;
+            outOffsets[i] = s.offset;
+        }
+    };
+
+    Impl::PackedGradCmd packed{};
+    keel::f32* d = packed.data;
+    // Texel 0: rectPx
+    d[0] = pr.x;
+    d[1] = pr.y;
+    d[2] = pr.w;
+    d[3] = pr.h;
+    // Texel 1: fillMeta (stopCount, isRadial, radiusPx, strokeWidthPx)
+    d[4] = hasFill ? keel::as<keel::f32>(fill.stopCount) : 0.0f;
+    d[5] = (hasFill && fill.kind == GradientKind::Radial) ? 1.0f : 0.0f;
+    d[6] = rPx;
+    d[7] = swPx;
+    // Texel 2: fillGeom
+    if (hasFill) {
+        d[8]  = fill.start.x;
+        d[9]  = fill.start.y;
+        d[10] = fill.end.x;
+        d[11] = fill.end.y;
+        // Texel 3: fillOffsets, Texels 4..7: fillStops[0..3]
+        packStopsInto(fill, d + 16, d + 12);
+    } else {
+        d[12] = 0.0f; d[13] = 1.0f; d[14] = 1.0f; d[15] = 1.0f;
+    }
+    // Texel 8: strokeMeta (stopCount, isRadial, hasFill, hasStroke)
+    d[32] = hasStrokeGrad ? keel::as<keel::f32>(strokeGradient->stopCount) : 0.0f;
+    d[33] = (hasStrokeGrad && strokeGradient->kind == GradientKind::Radial) ? 1.0f : 0.0f;
+    d[34] = hasFill ? 1.0f : 0.0f;
+    d[35] = hasStroke ? 1.0f : 0.0f;
+    if (hasStrokeGrad) {
+        // Texel 9: strokeGeom
+        d[36] = strokeGradient->start.x;
+        d[37] = strokeGradient->start.y;
+        d[38] = strokeGradient->end.x;
+        d[39] = strokeGradient->end.y;
+        // Texel 10: strokeOffsets, Texels 11..14: strokeStops[0..3]
+        packStopsInto(*strokeGradient, d + 44, d + 40);
+    } else if (hasStroke) {
+        d[40] = 0.0f; d[41] = 1.0f; d[42] = 1.0f; d[43] = 1.0f;
+        d[44] = stroke.r / 255.0f;
+        d[45] = stroke.g / 255.0f;
+        d[46] = stroke.b / 255.0f;
+        d[47] = stroke.a / 255.0f;
+    } else {
+        d[40] = 0.0f; d[41] = 1.0f; d[42] = 1.0f; d[43] = 1.0f;
+    }
+
+    const keel::u32 gIdx = keel::as<keel::u32>(m_impl->frameGrads.size());
+    m_impl->frameGrads.push_back(packed);
+
+    if (!m_impl->drawBatches.empty()) {
+        Impl::DrawBatch& last = m_impl->drawBatches.back();
+        if (last.kind == Impl::BatchKind::Gradients &&
+            last.scissor == m_impl->curScissor &&
+            last.roundedClipIdx == clipIdx) {
+            ++last.count;
+            last.boundsPx = Impl::UnionRect(last.boundsPx, gradBounds);
+            return;
+        }
+    }
+
     m_impl->drawBatches.push_back(Impl::DrawBatch{
         .kind = Impl::BatchKind::Gradients,
         .first = gIdx,
@@ -3490,7 +3656,7 @@ void GlEs3Canvas::DrawGradientRoundRect(
         .lcdRgbKey = 0u,
         .scissor = m_impl->curScissor,
         .roundedClipIdx = clipIdx,
-        .boundsPx = pr
+        .boundsPx = gradBounds
     });
 }
 

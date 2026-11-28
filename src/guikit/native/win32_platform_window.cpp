@@ -16,6 +16,7 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <dwmapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <imm.h>
@@ -45,6 +46,7 @@
 #include "keel/math.h"
 #include "keel/memory.h"
 #include "keel/string.h"
+#include "keel/time.h"
 #include "keel/utf8.h"
 
 namespace guikit::native {
@@ -54,6 +56,7 @@ namespace {
 static constexpr wchar_t kWindowClassName[] = L"GuiKitNativeWin32WindowClass";
 static constexpr wchar_t kDummyClassName[]  = L"GuiKitNativeWglDummyClass";
 static constexpr UINT_PTR kLiveResizeTimerId = 1u;
+static constexpr UINT kMsgLiveResizeRender   = WM_APP + 1u;
 
 // WGL extension constants (avoiding dependency on external wglext.h)
 static constexpr keel::i32 kWglDrawToWindowArb          = 0x2001;
@@ -63,11 +66,11 @@ static constexpr keel::i32 kWglPixelTypeArb             = 0x2013;
 static constexpr keel::i32 kWglColorBitsArb             = 0x2014;
 static constexpr keel::i32 kWglAlphaBitsArb             = 0x201B;
 static constexpr keel::i32 kWglStencilBitsArb           = 0x2023;
-static constexpr keel::i32 kWglSampleBuffersArb         = 0x2041;
-static constexpr keel::i32 kWglSamplesArb               = 0x2042;
 static constexpr keel::i32 kWglAccelerationArb          = 0x2003;
 static constexpr keel::i32 kWglFullAccelerationArb      = 0x2027;
 static constexpr keel::i32 kWglTypeRgbaArb              = 0x202B;
+static constexpr keel::i32 kWglSwapMethodArb            = 0x2007;
+static constexpr keel::i32 kWglSwapCopyArb              = 0x2029;
 static constexpr keel::i32 kWglContextMajorVersionArb   = 0x2091;
 static constexpr keel::i32 kWglContextMinorVersionArb   = 0x2092;
 static constexpr keel::i32 kWglContextProfileMaskArb    = 0x9126;
@@ -91,6 +94,7 @@ struct Win32DwmMargins {
 };
 using PfnDwmExtendFrameIntoClientArea = HRESULT(WINAPI*)(HWND, const Win32DwmMargins*);
 using PfnDwmFlush = HRESULT(WINAPI*)();
+using PfnDwmGetCompositionTimingInfo = HRESULT(WINAPI*)(HWND, DWM_TIMING_INFO*);
 using PfnDwmIsCompositionEnabled = HRESULT(WINAPI*)(BOOL*);
 using PfnImmGetContext = HIMC(WINAPI*)(HWND);
 using PfnImmReleaseContext = BOOL(WINAPI*)(HWND, HIMC);
@@ -492,6 +496,7 @@ struct Win32PlatformWindow::Impl {
     bool dwmProbed{false};
     keel::Optional<keel::DynLib> dwmLib;
     PfnDwmFlush dwmFlush{nullptr};
+    PfnDwmGetCompositionTimingInfo dwmGetCompositionTimingInfo{nullptr};
     PfnDwmIsCompositionEnabled dwmIsCompositionEnabled{nullptr};
     PfnDwmExtendFrameIntoClientArea dwmExtendFrameIntoClientArea{nullptr};
     PfnDwmSetWindowAttribute dwmSetWindowAttribute{nullptr};
@@ -527,6 +532,15 @@ struct Win32PlatformWindow::Impl {
     bool minimized{false};
     bool inSizeMove{false};
     bool liveResizeFrame{false};
+    bool liveResizeDirty{false};
+    bool liveResizeRenderPosted{false};
+    bool liveResizePacingValid{false};
+    bool liveResizeTimerActive{false};
+    bool liveResizeDwmSync{false};
+    keel::u64 lastLiveResizeQpcVBlank{0u};
+    keel::u64 lastLiveResizeStartNs{0u};
+    keel::u64 lastLiveResizeEndNs{0u};
+    keel::u64 liveResizePeriodNs{16666667u};
     bool closeRequested{false};
     bool alive{false};
     keel::u8 capturedButtons{0u};
@@ -537,7 +551,7 @@ struct Win32PlatformWindow::Impl {
 
     void DestroyAll() noexcept {
         alive = false;
-        if (hwnd) {
+        if (hwnd && liveResizeTimerActive) {
             ::KillTimer(hwnd, kLiveResizeTimerId);
         }
         if (hglrc) {
@@ -572,6 +586,14 @@ struct Win32PlatformWindow::Impl {
         pendingHighSurrogate = 0u;
         inSizeMove = false;
         liveResizeFrame = false;
+        liveResizeDirty = false;
+        liveResizeRenderPosted = false;
+        liveResizePacingValid = false;
+        liveResizeTimerActive = false;
+        liveResizeDwmSync = false;
+        lastLiveResizeQpcVBlank = 0u;
+        lastLiveResizeStartNs = 0u;
+        lastLiveResizeEndNs = 0u;
         dwmPacingActive = false;
         fullscreen = false;
         imeActive = false;
@@ -586,9 +608,164 @@ struct Win32PlatformWindow::Impl {
         if (auto lib = keel::DynLib::open("dwmapi.dll"); lib.is_ok()) {
             dwmLib = keel::move(lib.value());
             dwmFlush = dwmLib->symbol<PfnDwmFlush>("DwmFlush");
+            dwmGetCompositionTimingInfo = dwmLib->symbol<PfnDwmGetCompositionTimingInfo>("DwmGetCompositionTimingInfo");
             dwmIsCompositionEnabled = dwmLib->symbol<PfnDwmIsCompositionEnabled>("DwmIsCompositionEnabled");
             dwmExtendFrameIntoClientArea = dwmLib->symbol<PfnDwmExtendFrameIntoClientArea>("DwmExtendFrameIntoClientArea");
             dwmSetWindowAttribute = dwmLib->symbol<PfnDwmSetWindowAttribute>("DwmSetWindowAttribute");
+        }
+    }
+
+    [[nodiscard]] bool IsDwmCompositionActive() noexcept {
+        EnsureDwmLoaded();
+        if (!dwmFlush) {
+            return false;
+        }
+        BOOL compEnabled = TRUE;
+        return !dwmIsCompositionEnabled ||
+               (SUCCEEDED(dwmIsCompositionEnabled(&compEnabled)) && compEnabled == TRUE);
+    }
+
+    [[nodiscard]] bool QueryDwmVBlank(
+        keel::u64& outQpcVBlank,
+        keel::u64* outPeriodNs = nullptr
+    ) noexcept {
+        EnsureDwmLoaded();
+        if (!dwmGetCompositionTimingInfo) {
+            return false;
+        }
+        DWM_TIMING_INFO ti{};
+        ti.cbSize = sizeof(ti);
+        // Windows 8.1+ requires hwnd == nullptr for DwmGetCompositionTimingInfo().
+        // Use qpcVBlank (hardware VBlank timestamp) rather than cRefresh, which can advance
+        // per query/composition on Windows 11 rather than strictly once per VBlank.
+        if (FAILED(dwmGetCompositionTimingInfo(nullptr, &ti)) || ti.qpcVBlank == 0u) {
+            return false;
+        }
+        outQpcVBlank = keel::as<keel::u64>(ti.qpcVBlank);
+        if (outPeriodNs != nullptr) {
+            if (ti.qpcRefreshPeriod > 0u) {
+                LARGE_INTEGER freq{};
+                if (::QueryPerformanceFrequency(&freq) && freq.QuadPart > 0) {
+                    const keel::f64 periodNs =
+                        (keel::as<keel::f64>(ti.qpcRefreshPeriod) * 1e9) / keel::as<keel::f64>(freq.QuadPart);
+                    *outPeriodNs = keel::as<keel::u64>(keel::clamp(periodNs, 2000000.0, 50000000.0));
+                }
+            } else if (ti.rateRefresh.uiNumerator > 0u && ti.rateRefresh.uiDenominator > 0u) {
+                const keel::f64 hz =
+                    keel::as<keel::f64>(ti.rateRefresh.uiNumerator) /
+                    keel::as<keel::f64>(ti.rateRefresh.uiDenominator);
+                if (hz >= 20.0 && hz <= 500.0) {
+                    *outPeriodNs = keel::as<keel::u64>(1e9 / hz);
+                }
+            }
+        }
+        return true;
+    }
+
+    void UpdateLiveResizePacing(HWND hWnd, bool startTimer) noexcept {
+        liveResizePeriodNs = 16666667u;
+        keel::u64 dummyVBlank = 0u;
+        (void)QueryDwmVBlank(dummyVBlank, &liveResizePeriodNs);
+        if (startTimer && hWnd && ui && ui->IsLiveResizeEnabled()) {
+            // Half-VBlank fallback timer flushes deferred resize frames & active animations
+            // right on the next DWM VBlank while doing zero work when idle/moving.
+            const UINT timerMs = keel::as<UINT>(keel::clamp<keel::u64>(liveResizePeriodNs / 2000000u, 4u, 16u));
+            if (::SetTimer(hWnd, kLiveResizeTimerId, timerMs, nullptr) != 0u) {
+                liveResizeTimerActive = true;
+            }
+        }
+    }
+
+    [[nodiscard]] bool CanRenderLiveResizeFrame() noexcept {
+        if (!liveResizePacingValid) {
+            return true;
+        }
+        const keel::u64 nowNs = keel::monotonic_ns();
+        const keel::u64 elapsedStartNs = (nowNs >= lastLiveResizeStartNs) ? (nowNs - lastLiveResizeStartNs) : 0u;
+        const keel::u64 elapsedEndNs = (nowNs >= lastLiveResizeEndNs) ? (nowNs - lastLiveResizeEndNs) : 0u;
+
+        if (vsync) {
+            keel::u64 curVBlank = 0u;
+            if (QueryDwmVBlank(curVBlank)) {
+                if (curVBlank != lastLiveResizeQpcVBlank) {
+                    // Hardware qpcVBlank advanced to a new VBlank; only require a brief post-present
+                    // breather so heavy frames still yield to Win32's modal input loop.
+                    const keel::u64 breatherNs = keel::min<keel::u64>(2000000u, liveResizePeriodNs / 4u);
+                    return elapsedEndNs >= breatherNs;
+                }
+                // Escape hatch if DWM qpcVBlank stalls (e.g. VRR/Adaptive Sync or RDP session).
+                return (elapsedStartNs >= (liveResizePeriodNs * 2u)) &&
+                       (elapsedEndNs >= (liveResizePeriodNs / 4u));
+            }
+            // Non-DWM fallback: respect refresh cadence and leave a brief post-present breather
+            // so heavy frames still yield back to Win32's modal resize loop.
+            return (elapsedStartNs >= ((liveResizePeriodNs * 85u) / 100u)) &&
+                   (elapsedEndNs >= (liveResizePeriodNs / 4u));
+        }
+
+        // Non-DWM VSync-off fallback: enforce a small pacing floor and post-present breather
+        // so high-polling-rate mice never saturate WGL backbuffer reallocations.
+        const keel::u64 minUnpacedNs = keel::min<keel::u64>(liveResizePeriodNs, 4000000u);
+        return (elapsedStartNs >= minUnpacedNs) && (elapsedEndNs >= 2000000u);
+    }
+
+    void TryRenderLiveResizeFrame(bool requireDirty) noexcept {
+        if (!inSizeMove || liveResizeFrame || minimized || !callbacks.onLiveResizeRender) {
+            return;
+        }
+        if (!ui || !ui->IsLiveResizeEnabled()) {
+            return;
+        }
+        const bool needsRender = liveResizeDirty || (!requireDirty && ui->NeedsRepaint());
+        if (!needsRender || !CanRenderLiveResizeFrame()) {
+            return;
+        }
+
+        keel::u64 preVBlank = 0u;
+        (void)QueryDwmVBlank(preVBlank);
+
+        const keel::u64 frameStartNs = keel::monotonic_ns();
+        liveResizeDirty = false;
+        liveResizeFrame = true;
+        callbacks.onLiveResizeRender();
+        liveResizeFrame = false;
+
+        // Synchronize with DWM composition before returning to Win32's modal sizing loop so the
+        // next SetWindowPos() never collides with an in-flight WGL/DXGI SwapBuffers() present
+        // (which triggers ~500ms WM_NCCALCSIZE -> WM_NCPAINT DWM timeouts on Win11 Intel ICD).
+        bool dwmSyncedVBlank = false;
+        if (liveResizeDwmSync && dwmFlush) {
+            const keel::u64 dwmStartNs = keel::monotonic_ns();
+            if (SUCCEEDED(dwmFlush())) {
+                const keel::u64 dwmWaitNs = keel::monotonic_ns() - dwmStartNs;
+                keel::u64 postVBlank = 0u;
+                const bool havePostVb = QueryDwmVBlank(postVBlank);
+                // When DwmFlush() genuinely waited for the next VBlank, the next resize frame can
+                // run immediately at the start of the new VBlank (full display Hz, no 30 FPS halving).
+                dwmSyncedVBlank = (dwmWaitNs >= 500000u) || (havePostVb && postVBlank != preVBlank);
+            } else {
+                liveResizeDwmSync = false;
+                if (dwmPacingActive) {
+                    dwmPacingActive = false;
+                    if (vsync && wglSwapIntervalExt && hglrc &&
+                        (::wglGetCurrentContext() == hglrc || ::wglMakeCurrent(hdc, hglrc))) {
+                        (void)wglSwapIntervalExt(1);
+                    }
+                }
+            }
+        }
+
+        if (dwmSyncedVBlank) {
+            liveResizePacingValid = false;
+        } else {
+            const keel::u64 frameEndNs = keel::monotonic_ns();
+            keel::u64 postVBlank = 0u;
+            if (QueryDwmVBlank(postVBlank)) {
+                lastLiveResizeQpcVBlank = postVBlank;
+            }
+            lastLiveResizeStartNs = frameStartNs;
+            lastLiveResizeEndNs = frameEndNs;
+            liveResizePacingValid = true;
         }
     }
 
@@ -696,22 +873,15 @@ struct Win32PlatformWindow::Impl {
     void ApplySwapInterval() noexcept {
         dwmPacingActive = false;
         if (!hglrc) return;
-        if (vsync && !fullscreen) {
-            EnsureDwmLoaded();
-            BOOL compEnabled = TRUE;
-            const bool dwmActive = dwmFlush &&
-                (!dwmIsCompositionEnabled ||
-                 (SUCCEEDED(dwmIsCompositionEnabled(&compEnabled)) && compEnabled == TRUE));
-            if (dwmActive) {
-                // On DWM-composited Windows desktops, windowed OpenGL is always presented tear-free
-                // by DWM. Setting swap interval 0 and pacing via DwmFlush() in WaitForVBlank()
-                // avoids double-vblank halving (30 FPS) and prevents driver stalls inside EndFrame().
-                dwmPacingActive = true;
-                if (wglSwapIntervalExt) {
-                    (void)wglSwapIntervalExt(0);
-                }
-                return;
+        if (vsync && !fullscreen && IsDwmCompositionActive()) {
+            // On DWM-composited Windows desktops, windowed OpenGL is always presented tear-free
+            // by DWM. Setting swap interval 0 and pacing via DwmFlush() in WaitForVBlank()
+            // avoids double-vblank halving (30 FPS) and prevents driver stalls inside EndFrame().
+            dwmPacingActive = true;
+            if (wglSwapIntervalExt) {
+                (void)wglSwapIntervalExt(0);
             }
+            return;
         }
         if (wglSwapIntervalExt) {
             (void)wglSwapIntervalExt(vsync ? 1 : 0);
@@ -732,12 +902,16 @@ struct Win32PlatformWindow::Impl {
         if (wglChoosePixelFormatArb) {
             struct PfProfile {
                 keel::i32 stencilBits;
-                keel::i32 sampleBuffers;
-                keel::i32 samples;
+                bool swapCopy;
             };
+            // Prefer WGL_SWAP_COPY_ARB (0 MSAA; UI uses analytical SDF AA): keeps DWM in stable
+            // Composed presentation (avoiding Win11 Independent Flip/MPO demotion stalls on resize)
+            // and preserves backbuffer contents across swaps, with automatic fallback if unsupported.
             static constexpr PfProfile kProfiles[] = {
-                {8, 0, 0}, // 8-bit stencil, 0 MSAA (all UI primitives use analytical SDF AA; avoids 4x fill-rate overhead)
-                {0, 0, 0}  // Minimal RGBA8 fallback
+                {8, true},
+                {8, false},
+                {0, true},
+                {0, false}
             };
             for (const PfProfile& prof : kProfiles) {
                 int pfAttribs[24]{}; // keel-lint: ignore
@@ -749,12 +923,11 @@ struct Win32PlatformWindow::Impl {
                 pfAttribs[idx++] = kWglPixelTypeArb;     pfAttribs[idx++] = kWglTypeRgbaArb;
                 pfAttribs[idx++] = kWglColorBitsArb;     pfAttribs[idx++] = 32;
                 pfAttribs[idx++] = kWglAlphaBitsArb;     pfAttribs[idx++] = 8;
+                if (prof.swapCopy) {
+                    pfAttribs[idx++] = kWglSwapMethodArb; pfAttribs[idx++] = kWglSwapCopyArb;
+                }
                 if (prof.stencilBits > 0) {
                     pfAttribs[idx++] = kWglStencilBitsArb; pfAttribs[idx++] = prof.stencilBits;
-                }
-                if (prof.sampleBuffers > 0) {
-                    pfAttribs[idx++] = kWglSampleBuffersArb; pfAttribs[idx++] = prof.sampleBuffers;
-                    pfAttribs[idx++] = kWglSamplesArb;       pfAttribs[idx++] = prof.samples;
                 }
                 pfAttribs[idx++] = 0;
 
@@ -860,6 +1033,17 @@ struct Win32PlatformWindow::Impl {
                 return 0;
             }
 
+            case WM_WINDOWPOSCHANGING: {
+                if (auto* wp = reinterpret_cast<WINDOWPOS*>(lParam)) {
+                    if ((wp->flags & SWP_NOSIZE) == 0u) {
+                        // OpenGL redraws the entire framebuffer on resize; suppress Win32's
+                        // BltValidBits() copy over the DWM/WGL redirection surface.
+                        wp->flags |= SWP_NOCOPYBITS;
+                    }
+                }
+                break;
+            }
+
             case WM_NCCALCSIZE: {
                 if (customTitleBar && !fullscreen && wParam == TRUE) {
                     auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
@@ -951,25 +1135,42 @@ struct Win32PlatformWindow::Impl {
                 break;
             }
 
-            case WM_ENTERSIZEMOVE:
+            case WM_ENTERSIZEMOVE: {
                 inSizeMove = true;
-                ::SetTimer(hWnd, kLiveResizeTimerId, 16u, nullptr);
+                liveResizeDirty = false;
+                liveResizeRenderPosted = false;
+                liveResizePacingValid = false;
+                liveResizeDwmSync = !fullscreen && IsDwmCompositionActive();
+                UpdateLiveResizePacing(hWnd, /*startTimer=*/true);
                 return 0;
+            }
 
             case WM_EXITSIZEMOVE:
                 inSizeMove = false;
-                ::KillTimer(hWnd, kLiveResizeTimerId);
+                liveResizeDirty = false;
+                liveResizeRenderPosted = false;
+                liveResizePacingValid = false;
+                liveResizeDwmSync = false;
+                if (liveResizeTimerActive) {
+                    ::KillTimer(hWnd, kLiveResizeTimerId);
+                    liveResizeTimerActive = false;
+                }
                 if (ui) {
                     ui->InvalidateAll();
                     ui->RequestRepaint(2);
                 }
                 return 0;
 
+            case kMsgLiveResizeRender:
+                liveResizeRenderPosted = false;
+                if (inSizeMove) {
+                    TryRenderLiveResizeFrame(/*requireDirty=*/true);
+                }
+                return 0;
+
             case WM_TIMER:
-                if (wParam == kLiveResizeTimerId && inSizeMove && !minimized && callbacks.onLiveResizeRender) {
-                    liveResizeFrame = true;
-                    callbacks.onLiveResizeRender();
-                    liveResizeFrame = false;
+                if (wParam == kLiveResizeTimerId && inSizeMove) {
+                    TryRenderLiveResizeFrame(/*requireDirty=*/false);
                     return 0;
                 }
                 break;
@@ -996,10 +1197,16 @@ struct Win32PlatformWindow::Impl {
                         ui->InvalidateAll();
                         ui->RequestRepaint(2);
                     }
-                    if (inSizeMove && callbacks.onLiveResizeRender) {
-                        liveResizeFrame = true;
-                        callbacks.onLiveResizeRender();
-                        liveResizeFrame = false;
+                    if (inSizeMove && ui && ui->IsLiveResizeEnabled()) {
+                        liveResizeDirty = true;
+                        // Defer OpenGL rendering out of WM_SIZE (which runs synchronously inside
+                        // SetWindowPos -> DefWindowProcW(WM_WINDOWPOSCHANGED)) via a coalesced
+                        // posted message. Posted messages have higher priority than WM_MOUSEMOVE,
+                        // WM_PAINT, and WM_TIMER in Win32's modal SC_SIZE loop, so rendering runs
+                        // immediately after SetWindowPos() releases kernel locks without starvation.
+                        if (!liveResizeRenderPosted && ::PostMessageW(hWnd, kMsgLiveResizeRender, 0, 0) != FALSE) {
+                            liveResizeRenderPosted = true;
+                        }
                     }
                 }
                 return 0;
@@ -1019,6 +1226,9 @@ struct Win32PlatformWindow::Impl {
                         SWP_NOZORDER | SWP_NOACTIVATE
                     );
                 }
+                if (inSizeMove) {
+                    UpdateLiveResizePacing(hWnd, /*startTimer=*/liveResizeTimerActive);
+                }
                 if (ui) {
                     ui->InvalidateAll();
                     ui->RequestRepaint(2);
@@ -1027,10 +1237,14 @@ struct Win32PlatformWindow::Impl {
             }
 
             case WM_PAINT: {
-                PAINTSTRUCT ps{};
-                (void)::BeginPaint(hWnd, &ps);
-                ::EndPaint(hWnd, &ps);
-                if (ui) {
+                // Validate without BeginPaint/EndPaint so GDI never acquires/syncs a paint DC
+                // against the active CS_OWNDC OpenGL swapchain during resize.
+                (void)::ValidateRect(hWnd, nullptr);
+                if (inSizeMove) {
+                    if (liveResizeDirty && !liveResizeRenderPosted) {
+                        TryRenderLiveResizeFrame(/*requireDirty=*/true);
+                    }
+                } else if (ui) {
                     ui->InvalidateAll();
                 }
                 return 0;
@@ -1355,7 +1569,9 @@ bool Win32PlatformWindow::Create(
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+    // Omit CS_HREDRAW | CS_VREDRAW: OpenGL redraws the entire framebuffer on resize,
+    // avoiding synchronous GDI/DWM full-frame invalidations inside SetWindowPos.
+    wc.style = CS_BYTEALIGNCLIENT | CS_OWNDC;
     wc.lpfnWndProc = &Impl::StaticWndProc;
     wc.hInstance = m_impl->hInstance;
     wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
@@ -1628,6 +1844,7 @@ void Win32PlatformWindow::SetVsyncEnabled(bool enabled) noexcept {
 void Win32PlatformWindow::SetCursor(CursorType cursor) noexcept {
     if (!m_impl || cursor == m_impl->activeCursor) return;
     m_impl->activeCursor = cursor;
+    if (m_impl->inSizeMove) return;
     const keel::usize idx = keel::as<keel::usize>(cursor);
     if (idx < 9u && m_impl->cursors[idx]) {
         ::SetCursor(m_impl->cursors[idx]);

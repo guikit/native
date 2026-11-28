@@ -92,6 +92,7 @@ static constexpr GLenum kGlRed = 0x1903u;
 static constexpr GLenum kGlRgba = 0x1908u;
 static constexpr GLenum kGlR8 = 0x8229u;
 static constexpr GLenum kGlRgba8 = 0x8058u;
+static constexpr GLenum kGlRgba32f = 0x8814u;
 
 static constexpr GLenum kGlArrayBuffer = 0x8892u;
 static constexpr GLenum kGlStreamDraw = 0x88E0u;
