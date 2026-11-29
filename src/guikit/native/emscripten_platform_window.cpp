@@ -341,13 +341,17 @@ struct EmscriptenPlatformWindow::Impl {
         };
     }
 
-    void ApplyModifiers(EM_BOOL ctrl, EM_BOOL meta, EM_BOOL shift, EM_BOOL alt) noexcept {
-        if (!ui) return;
+    static constexpr KeyModifiers BuildModifiers(EM_BOOL ctrl, EM_BOOL meta, EM_BOOL shift, EM_BOOL alt) noexcept {
         KeyModifiers mods{};
         mods.ctrl = (ctrl != 0) || (meta != 0);
         mods.shift = (shift != 0);
         mods.alt = (alt != 0);
-        ui->SetKeyModifiers(mods);
+        return mods;
+    }
+
+    void ApplyModifiers(EM_BOOL ctrl, EM_BOOL meta, EM_BOOL shift, EM_BOOL alt) noexcept {
+        if (!ui) return;
+        ui->SetKeyModifiers(BuildModifiers(ctrl, meta, shift, alt));
     }
 
     void OnDomPaste(keel::StringRef text) {
@@ -457,10 +461,7 @@ struct EmscriptenPlatformWindow::Impl {
         auto* self = static_cast<Impl*>(ud);
         if (!self || !self->ui || !e) return EM_FALSE;
 
-        KeyModifiers mods{};
-        mods.ctrl = (e->ctrlKey != 0) || (e->metaKey != 0);
-        mods.shift = (e->shiftKey != 0);
-        mods.alt = (e->altKey != 0);
+        const KeyModifiers mods = BuildModifiers(e->ctrlKey, e->metaKey, e->shiftKey, e->altKey);
         self->ui->SetKeyModifiers(mods);
 
         const keel::StringRef code(e->code);
@@ -484,10 +485,7 @@ struct EmscriptenPlatformWindow::Impl {
     static EM_BOOL OnKeyUp(keel::i32 /*type*/, const EmscriptenKeyboardEvent* e, void* ud) noexcept {
         auto* self = static_cast<Impl*>(ud);
         if (!self || !self->ui || !e) return EM_FALSE;
-        KeyModifiers mods{};
-        mods.ctrl = (e->ctrlKey != 0) || (e->metaKey != 0);
-        mods.shift = (e->shiftKey != 0);
-        mods.alt = (e->altKey != 0);
+        const KeyModifiers mods = BuildModifiers(e->ctrlKey, e->metaKey, e->shiftKey, e->altKey);
         self->ui->SetKeyModifiers(mods);
         const Key logicalKey = MapDomKey(keel::StringRef(e->code), keel::StringRef(e->key));
         if (logicalKey != Key::None) {

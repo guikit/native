@@ -1771,12 +1771,14 @@ bool Win32PlatformWindow::Create(
     ::DragAcceptFiles(m_impl->hwnd, TRUE);
     if (!desc.iconPixels.Empty()) {
         m_impl->ApplyIconPixels(desc.iconPixels);
-    } else if (const auto iconAsset = Assets::Find("assets/guikit-icon-inter850-1024.png"); iconAsset && !iconAsset->Empty()) {
-        keel::u32 srcW = 0u;
-        keel::u32 srcH = 0u;
-        keel::Array<keel::u32> rgba;
-        if (DecodeImageFromMemory(iconAsset->Bytes(), srcW, srcH, rgba) && srcW > 0u && srcH > 0u) {
-            m_impl->ApplyIconPixels(PixelRef(rgba.as_ref(), srcW, srcH));
+    } else if (desc.useDefaultIcon) {
+        if (const auto iconAsset = Assets::Find("assets/guikit-icon-inter850-1024.png"); iconAsset && !iconAsset->Empty()) {
+            keel::u32 srcW = 0u;
+            keel::u32 srcH = 0u;
+            keel::Array<keel::u32> rgba;
+            if (DecodeImageFromMemory(iconAsset->Bytes(), srcW, srcH, rgba) && srcW > 0u && srcH > 0u) {
+                m_impl->ApplyIconPixels(PixelRef(rgba.as_ref(), srcW, srcH));
+            }
         }
     }
     m_impl->UpdateDpiMetrics(QueryWindowDpi(m_impl->hwnd));

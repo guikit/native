@@ -1359,7 +1359,7 @@ bool X11PlatformWindow::Create(
 
     if (!desc.iconPixels.Empty()) {
         m_impl->ApplyWindowIconPixels(desc.iconPixels);
-    } else {
+    } else if (desc.useDefaultIcon) {
         m_impl->ApplyDefaultWindowIcon();
     }
     m_impl->ApplyWindowStateFlags(desc);
