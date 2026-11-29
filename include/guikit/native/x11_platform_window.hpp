@@ -45,6 +45,7 @@ public:
     void OpenUrl(keel::StringRef url) const noexcept override;
 
     void SetTitle(keel::StringRef title) noexcept override;
+    void SetWindowIcon(PixelRef pixels) noexcept override;
     void Minimize() noexcept override;
     void Maximize() noexcept override;
     void Restore() noexcept override;

@@ -1,8 +1,6 @@
 #include "guikit/native.hpp"
 
 int main(int /*argc*/, char* /*argv*/[]) {
-    guikit::native::RegisterNativePlatform();
-
     bool autopilot = true;
     bool darkMode = true;
     keel::f32 thrustPct = 72.5f;
@@ -82,7 +80,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     }
 
                     if (auto el = guikit::Element(ui, {.label = "Main Thruster Output"})) {
-                        guikit::Slider(ui, thrustPct, 0.0f, 100.0f, {.valueFormat = "%.1f %%"});
+                        guikit::Slider(ui, thrustPct, 0.0f, 100.0f, {.valueFormat = "{:.1f} %"});
                     }
 
                     if (auto row = guikit::Row(ui, {.gap = 8.0f, .align = guikit::Alignment::Center})) {

@@ -16,21 +16,34 @@ namespace guikit::native::wl_detail {
 
 namespace {
 
-static constexpr keel::u32 kBtnLeft   = 0x110u; // BTN_LEFT
-static constexpr keel::u32 kBtnRight  = 0x111u; // BTN_RIGHT
-static constexpr keel::u32 kBtnMiddle = 0x112u; // BTN_MIDDLE
+static constexpr keel::u32 kBtnLeft    = 0x110u; // BTN_LEFT
+static constexpr keel::u32 kBtnRight   = 0x111u; // BTN_RIGHT
+static constexpr keel::u32 kBtnMiddle  = 0x112u; // BTN_MIDDLE
+static constexpr keel::u32 kBtnSide    = 0x113u; // BTN_SIDE (Back)
+static constexpr keel::u32 kBtnExtra   = 0x114u; // BTN_EXTRA (Forward)
 
 [[nodiscard]] keel::u32 MapCursorToWpShape(CursorType c) noexcept {
     switch (c) {
         case CursorType::Pointer:    return kWpCursorShapePointer;
         case CursorType::Text:       return kWpCursorShapeText;
+        case CursorType::Crosshair:  return kWpCursorShapeCrosshair;
+        case CursorType::Move:       return kWpCursorShapeMove;
+        case CursorType::Grab:       return kWpCursorShapeGrab;
+        case CursorType::Grabbing:   return kWpCursorShapeGrabbing;
         case CursorType::ResizeEW:   return kWpCursorShapeEwResize;
         case CursorType::ResizeNS:   return kWpCursorShapeNsResize;
         case CursorType::ResizeNWSE: return kWpCursorShapeNwseResize;
         case CursorType::ResizeNESW: return kWpCursorShapeNeswResize;
-        case CursorType::Move:       return kWpCursorShapeMove;
+        case CursorType::ResizeRow:  return kWpCursorShapeRowResize;
+        case CursorType::ResizeCol:  return kWpCursorShapeColResize;
+        case CursorType::Wait:       return kWpCursorShapeWait;
+        case CursorType::Progress:   return kWpCursorShapeProgress;
         case CursorType::NotAllowed: return kWpCursorShapeNotAllowed;
+        case CursorType::ZoomIn:     return kWpCursorShapeZoomIn;
+        case CursorType::ZoomOut:    return kWpCursorShapeZoomOut;
+        case CursorType::Hidden:
         case CursorType::Default:
+        case CursorType::Count:
         default:                     return kWpCursorShapeDefault;
     }
 }
@@ -39,13 +52,24 @@ static constexpr keel::u32 kBtnMiddle = 0x112u; // BTN_MIDDLE
     switch (c) {
         case CursorType::Pointer:    return "pointer";
         case CursorType::Text:       return "xterm";
+        case CursorType::Crosshair:  return "crosshair";
+        case CursorType::Move:       return "move";
+        case CursorType::Grab:       return "grab";
+        case CursorType::Grabbing:   return "grabbing";
         case CursorType::ResizeEW:   return "ew-resize";
         case CursorType::ResizeNS:   return "ns-resize";
         case CursorType::ResizeNWSE: return "nwse-resize";
         case CursorType::ResizeNESW: return "nesw-resize";
-        case CursorType::Move:       return "grabbing";
+        case CursorType::ResizeRow:  return "row-resize";
+        case CursorType::ResizeCol:  return "col-resize";
+        case CursorType::Wait:       return "wait";
+        case CursorType::Progress:   return "progress";
         case CursorType::NotAllowed: return "not-allowed";
+        case CursorType::ZoomIn:     return "zoom-in";
+        case CursorType::ZoomOut:    return "zoom-out";
+        case CursorType::Hidden:
         case CursorType::Default:
+        case CursorType::Count:
         default:                     return "left_ptr";
     }
 }
@@ -265,6 +289,19 @@ keel::i32 WaylandInput::NextRepeatTimeoutMs(keel::u64 nowMs) const noexcept {
 void WaylandInput::ApplyCurrentCursor() noexcept {
     if (!m_host.wl || !m_pointer || (!m_pointerOnSurface && !m_pointerBorderSurface)) return;
 
+    if (!m_resizeCursorOverride && m_activeCursor == CursorType::Hidden) {
+        wl_argument hideArgs[4]{};
+        hideArgs[0].u = m_lastPointerEnterSerial;
+        hideArgs[1].o = nullptr;
+        hideArgs[2].i = 0;
+        hideArgs[3].i = 0;
+        m_host.wl->MarshalVoid(m_pointer, kWlPointerSetCursor, hideArgs);
+        if (m_host.display) {
+            (void)m_host.wl->DisplayFlush(m_host.display);
+        }
+        return;
+    }
+
     if (m_cursorShapeDev) {
         const keel::u32 shape = m_resizeCursorOverride
             ? m_resizeOverrideShape
@@ -379,7 +416,7 @@ void WaylandInput::DispatchXkbKey(keel::u32 xkbKeycode, Context& ui) noexcept {
     if (logicalKey != Key::None) {
         ui.OnKeyDown(logicalKey, m_keyMods);
     }
-    if (!m_keyMods.ctrl && !m_keyMods.alt) {
+    if (!m_keyMods.ctrl && !m_keyMods.alt && !m_keyMods.super) {
         char utf8Buf[64]{};
         const keel::i32 len = m_xkb.StateKeyGetUtf8(m_xkbState, xkbKeycode, utf8Buf, sizeof(utf8Buf) - 1u);
         if (len > 0) {
@@ -545,11 +582,13 @@ void WaylandInput::OnPointerButton(void* data, wl_pointer*, keel::u32 serial, ke
     const keel::f32 dpi = (self->m_host.dpiScale && *self->m_host.dpiScale > 0.1f) ? *self->m_host.dpiScale : 1.0f;
     self->m_host.ui->OnMouseMove({self->m_pointerLogicalPos.x * dpi, self->m_pointerLogicalPos.y * dpi});
 
-    keel::i32 uiBtn = 0;
-    if (button == kBtnLeft) uiBtn = 1;
-    else if (button == kBtnMiddle) uiBtn = 2;
-    else if (button == kBtnRight) uiBtn = 3;
-    if (uiBtn == 0) return;
+    MouseButton uiBtn = MouseButton::Count;
+    if (button == kBtnLeft)        uiBtn = MouseButton::Left;
+    else if (button == kBtnMiddle) uiBtn = MouseButton::Middle;
+    else if (button == kBtnRight)  uiBtn = MouseButton::Right;
+    else if (button == kBtnSide)   uiBtn = MouseButton::Back;
+    else if (button == kBtnExtra)  uiBtn = MouseButton::Forward;
+    if (uiBtn == MouseButton::Count) return;
 
     if (state == kWlPointerButtonPressed) {
         self->m_host.ui->OnMouseDown(uiBtn);
@@ -671,10 +710,11 @@ void WaylandInput::OnKeyboardLeave(void* data, wl_keyboard*, keel::u32 serial, w
     self->m_lastInputSerial = serial;
     self->m_repeatingKeycode = 0u;
     self->m_keyMods = {};
+    if (self->m_host.setFocused) {
+        self->m_host.setFocused(self->m_host.userData, false);
+    }
     if (self->m_host.ui) {
-        self->m_host.ui->SetKeyModifiers({});
-        self->m_host.ui->InvalidateAll();
-        self->m_host.ui->RequestRepaint(2);
+        self->m_host.ui->OnFocusLost();
     }
 }
 
@@ -696,6 +736,13 @@ void WaylandInput::OnKeyboardKey(void* data, wl_keyboard*, keel::u32 serial, kee
         if (self->m_repeatingKeycode == xkbKeycode) {
             self->m_repeatingKeycode = 0u;
         }
+        if (self->m_host.ui && self->m_xkbState) {
+            const keel::u32 sym = self->m_xkb.StateKeyGetOneSym(self->m_xkbState, xkbKeycode);
+            const Key logicalKey = linux_detail::MapLinuxKeySym(sym);
+            if (logicalKey != Key::None) {
+                self->m_host.ui->OnKeyUp(logicalKey, self->m_keyMods);
+            }
+        }
     }
 }
 
@@ -716,6 +763,9 @@ void WaylandInput::OnKeyboardModifiers(
         self->m_keyMods.shift = self->m_xkb.StateModNameIsActive(self->m_xkbState, "Shift", XkbApi::kStateModsEffective) > 0;
         self->m_keyMods.ctrl = self->m_xkb.StateModNameIsActive(self->m_xkbState, "Control", XkbApi::kStateModsEffective) > 0;
         self->m_keyMods.alt = self->m_xkb.StateModNameIsActive(self->m_xkbState, "Mod1", XkbApi::kStateModsEffective) > 0;
+        self->m_keyMods.super =
+            self->m_xkb.StateModNameIsActive(self->m_xkbState, "Mod4", XkbApi::kStateModsEffective) > 0 ||
+            self->m_xkb.StateModNameIsActive(self->m_xkbState, "Logo", XkbApi::kStateModsEffective) > 0;
         if (self->m_host.ui) {
             self->m_host.ui->SetKeyModifiers(self->m_keyMods);
         }

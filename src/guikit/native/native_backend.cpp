@@ -1,3 +1,4 @@
+#define GUIKIT_NATIVE_BUILDING_LIBRARY 1
 #include "guikit/native.hpp"
 
 #include "keel/env.h"

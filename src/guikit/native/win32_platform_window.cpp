@@ -295,17 +295,23 @@ void ApplyDwmDarkTitlebar(HWND hwnd) noexcept {
     mods.ctrl  = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
     mods.shift = (::GetKeyState(VK_SHIFT)   & 0x8000) != 0;
     mods.alt   = (::GetKeyState(VK_MENU)    & 0x8000) != 0;
+    mods.super = ((::GetKeyState(VK_LWIN) | ::GetKeyState(VK_RWIN)) & 0x8000) != 0;
     return mods;
 }
 
-[[nodiscard]] Key MapWin32VirtualKey(WPARAM vk) noexcept {
+[[nodiscard]] Key MapWin32VirtualKey(WPARAM vk, LPARAM lParam = 0) noexcept {
     switch (vk) {
+        case VK_INSERT:   return Key::Insert;
         case VK_BACK:     return Key::Backspace;
         case VK_DELETE:   return Key::Delete;
-        case VK_RETURN:   return Key::Enter;
+        case VK_RETURN:   return ((lParam & (1 << 24)) != 0) ? Key::NumpadEnter : Key::Enter;
         case VK_ESCAPE:   return Key::Escape;
         case VK_TAB:      return Key::Tab;
         case VK_SPACE:    return Key::Space;
+        case VK_CAPITAL:  return Key::CapsLock;
+        case VK_SNAPSHOT: return Key::PrintScreen;
+        case VK_PAUSE:    return Key::Pause;
+
         case VK_LEFT:     return Key::Left;
         case VK_RIGHT:    return Key::Right;
         case VK_HOME:     return Key::Home;
@@ -314,45 +320,111 @@ void ApplyDwmDarkTitlebar(HWND hwnd) noexcept {
         case VK_DOWN:     return Key::Down;
         case VK_PRIOR:    return Key::PageUp;
         case VK_NEXT:     return Key::PageDown;
-        case 'A':         return Key::A;
-        case 'C':         return Key::C;
-        case 'D':         return Key::D;
-        case 'F':         return Key::F;
-        case 'G':         return Key::G;
-        case 'H':         return Key::H;
-        case 'K':         return Key::K;
-        case 'V':         return Key::V;
-        case 'X':         return Key::X;
-        case 'Y':         return Key::Y;
-        case 'Z':         return Key::Z;
-        case VK_OEM_2:
-        case VK_DIVIDE:   return Key::Slash;
-        case VK_OEM_PLUS:
-        case VK_ADD:      return Key::Plus;
-        case VK_OEM_MINUS:
-        case VK_SUBTRACT: return Key::Minus;
-        case '0':
-        case VK_NUMPAD0:  return Key::Zero;
-        case VK_F3:       return Key::F3;
-        case VK_F5:       return Key::F5;
-        case VK_F9:       return Key::F9;
-        case VK_F10:      return Key::F10;
-        case VK_F11:      return Key::F11;
-        default:          return Key::None;
+
+        case 'A': return Key::A;
+        case 'B': return Key::B;
+        case 'C': return Key::C;
+        case 'D': return Key::D;
+        case 'E': return Key::E;
+        case 'F': return Key::F;
+        case 'G': return Key::G;
+        case 'H': return Key::H;
+        case 'I': return Key::I;
+        case 'J': return Key::J;
+        case 'K': return Key::K;
+        case 'L': return Key::L;
+        case 'M': return Key::M;
+        case 'N': return Key::N;
+        case 'O': return Key::O;
+        case 'P': return Key::P;
+        case 'Q': return Key::Q;
+        case 'R': return Key::R;
+        case 'S': return Key::S;
+        case 'T': return Key::T;
+        case 'U': return Key::U;
+        case 'V': return Key::V;
+        case 'W': return Key::W;
+        case 'X': return Key::X;
+        case 'Y': return Key::Y;
+        case 'Z': return Key::Z;
+
+        case '0': return Key::Digit0;
+        case '1': return Key::Digit1;
+        case '2': return Key::Digit2;
+        case '3': return Key::Digit3;
+        case '4': return Key::Digit4;
+        case '5': return Key::Digit5;
+        case '6': return Key::Digit6;
+        case '7': return Key::Digit7;
+        case '8': return Key::Digit8;
+        case '9': return Key::Digit9;
+
+        case VK_NUMPAD0:  return Key::Numpad0;
+        case VK_NUMPAD1:  return Key::Numpad1;
+        case VK_NUMPAD2:  return Key::Numpad2;
+        case VK_NUMPAD3:  return Key::Numpad3;
+        case VK_NUMPAD4:  return Key::Numpad4;
+        case VK_NUMPAD5:  return Key::Numpad5;
+        case VK_NUMPAD6:  return Key::Numpad6;
+        case VK_NUMPAD7:  return Key::Numpad7;
+        case VK_NUMPAD8:  return Key::Numpad8;
+        case VK_NUMPAD9:  return Key::Numpad9;
+        case VK_ADD:      return Key::NumpadAdd;
+        case VK_SUBTRACT: return Key::NumpadSubtract;
+        case VK_MULTIPLY: return Key::NumpadMultiply;
+        case VK_DIVIDE:   return Key::NumpadDivide;
+        case VK_DECIMAL:  return Key::NumpadDecimal;
+
+        case VK_OEM_MINUS:  return Key::Minus;
+        case VK_OEM_PLUS:   return Key::Equal;
+        case VK_OEM_4:      return Key::LeftBracket;
+        case VK_OEM_6:      return Key::RightBracket;
+        case VK_OEM_5:      return Key::Backslash;
+        case VK_OEM_1:      return Key::Semicolon;
+        case VK_OEM_7:      return Key::Apostrophe;
+        case VK_OEM_3:      return Key::Grave;
+        case VK_OEM_COMMA:  return Key::Comma;
+        case VK_OEM_PERIOD: return Key::Period;
+        case VK_OEM_2:      return Key::Slash;
+
+        case VK_F1:  return Key::F1;
+        case VK_F2:  return Key::F2;
+        case VK_F3:  return Key::F3;
+        case VK_F4:  return Key::F4;
+        case VK_F5:  return Key::F5;
+        case VK_F6:  return Key::F6;
+        case VK_F7:  return Key::F7;
+        case VK_F8:  return Key::F8;
+        case VK_F9:  return Key::F9;
+        case VK_F10: return Key::F10;
+        case VK_F11: return Key::F11;
+        case VK_F12: return Key::F12;
+        default:     return Key::None;
     }
 }
 
 [[nodiscard]] LPCWSTR MapWin32CursorId(CursorType cursor) noexcept {
     switch (cursor) {
-        case CursorType::Pointer:    return IDC_HAND;
+        case CursorType::Pointer:
+        case CursorType::Grab:
+        case CursorType::Grabbing:
+        case CursorType::ZoomIn:
+        case CursorType::ZoomOut:    return IDC_HAND;
         case CursorType::Text:       return IDC_IBEAM;
-        case CursorType::ResizeEW:   return IDC_SIZEWE;
-        case CursorType::ResizeNS:   return IDC_SIZENS;
+        case CursorType::Crosshair:  return IDC_CROSS;
+        case CursorType::ResizeEW:
+        case CursorType::ResizeCol:  return IDC_SIZEWE;
+        case CursorType::ResizeNS:
+        case CursorType::ResizeRow:  return IDC_SIZENS;
         case CursorType::ResizeNWSE: return IDC_SIZENWSE;
         case CursorType::ResizeNESW: return IDC_SIZENESW;
         case CursorType::Move:       return IDC_SIZEALL;
+        case CursorType::Wait:       return IDC_WAIT;
+        case CursorType::Progress:   return IDC_APPSTARTING;
         case CursorType::NotAllowed: return IDC_NO;
+        case CursorType::Hidden:     return nullptr;
         case CursorType::Default:
+        case CursorType::Count:
         default:                     return IDC_ARROW;
     }
 }
@@ -401,9 +473,10 @@ void WriteWin32Clipboard(HWND hwnd, keel::StringRef utf8) {
     const keel::u32* srcRgba,
     keel::u32 srcW,
     keel::u32 srcH,
+    keel::usize srcStride,
     keel::u32 dstDim
 ) noexcept {
-    if (!srcRgba || srcW == 0u || srcH == 0u || dstDim == 0u) {
+    if (!srcRgba || srcW == 0u || srcH == 0u || srcStride < srcW || dstDim == 0u) {
         return nullptr;
     }
 
@@ -444,7 +517,7 @@ void WriteWin32Clipboard(HWND hwnd, keel::StringRef utf8) {
             const keel::u32 sx1 = keel::max(sx0 + 1u, ((x + 1u) * srcW) / dstDim);
             keel::u64 sumR = 0u, sumG = 0u, sumB = 0u, sumA = 0u, cnt = 0u;
             for (keel::u32 sy = sy0; sy < sy1 && sy < srcH; ++sy) {
-                const keel::u32* row = srcRgba + keel::as<keel::usize>(sy) * srcW;
+                const keel::u32* row = srcRgba + keel::as<keel::usize>(sy) * srcStride;
                 for (keel::u32 sx = sx0; sx < sx1 && sx < srcW; ++sx) {
                     const keel::u32 p = row[sx];
                     sumR += (p & 0xFFu);
@@ -547,7 +620,31 @@ struct Win32PlatformWindow::Impl {
     keel::u16 pendingHighSurrogate{0u};
 
     CursorType activeCursor{CursorType::Default};
-    HCURSOR cursors[9]{};
+    HCURSOR cursors[kCursorTypeCount]{};
+
+    void ApplyIconPixels(PixelRef pixels) noexcept {
+        if (!hwnd || pixels.Empty()) {
+            return;
+        }
+        const keel::u32 srcW = pixels.Width();
+        const keel::u32 srcH = pixels.Height();
+        const keel::usize srcStride = pixels.RowStride();
+        if (srcW == 0u || srcH == 0u || srcStride < srcW) {
+            return;
+        }
+        HICON newBig = CreateDownsampledWin32Icon(pixels.Data(), srcW, srcH, srcStride, 64u);
+        HICON newSmall = CreateDownsampledWin32Icon(pixels.Data(), srcW, srcH, srcStride, 32u);
+        if (newBig) {
+            ::SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(newBig));
+            if (iconBig) (void)::DestroyIcon(iconBig);
+            iconBig = newBig;
+        }
+        if (newSmall) {
+            ::SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(newSmall));
+            if (iconSmall) (void)::DestroyIcon(iconSmall);
+            iconSmall = newSmall;
+        }
+    }
 
     void DestroyAll() noexcept {
         alive = false;
@@ -1001,7 +1098,7 @@ struct Win32PlatformWindow::Impl {
         pixelsPerMm = QueryWindowPixelsPerMm(hwnd, dpiScale);
     }
 
-    void HandleMouseButtonDown(keel::i32 btn, keel::u8 mask, LPARAM lp) {
+    void HandleMouseButtonDown(MouseButton btn, keel::u8 mask, LPARAM lp) {
         if (!ui) return;
         ui->SetKeyModifiers(QueryWin32Modifiers());
         ui->OnMouseMove({keel::as<keel::f32>(GET_X_LPARAM(lp)), keel::as<keel::f32>(GET_Y_LPARAM(lp))});
@@ -1012,7 +1109,7 @@ struct Win32PlatformWindow::Impl {
         ui->OnMouseDown(btn);
     }
 
-    void HandleMouseButtonUp(keel::i32 btn, keel::u8 mask, LPARAM lp) {
+    void HandleMouseButtonUp(MouseButton btn, keel::u8 mask, LPARAM lp) {
         if (!ui) return;
         ui->SetKeyModifiers(QueryWin32Modifiers());
         ui->OnMouseMove({keel::as<keel::f32>(GET_X_LPARAM(lp)), keel::as<keel::f32>(GET_Y_LPARAM(lp))});
@@ -1255,8 +1352,14 @@ struct Win32PlatformWindow::Impl {
 
             case WM_SETCURSOR:
                 if (LOWORD(lParam) == HTCLIENT) {
+                    if (activeCursor == CursorType::Hidden) {
+                        ::SetCursor(nullptr);
+                        return TRUE;
+                    }
                     const keel::usize idx = keel::as<keel::usize>(activeCursor);
-                    HCURSOR cur = (idx < 9u && cursors[idx]) ? cursors[idx] : ::LoadCursorW(nullptr, IDC_ARROW);
+                    HCURSOR cur = (idx < kCursorTypeCount && cursors[idx])
+                        ? cursors[idx]
+                        : ::LoadCursorW(nullptr, IDC_ARROW);
                     ::SetCursor(cur);
                     return TRUE;
                 }
@@ -1264,9 +1367,11 @@ struct Win32PlatformWindow::Impl {
 
             case WM_CAPTURECHANGED:
                 if (ui && capturedButtons != 0u) {
-                    if (capturedButtons & 1u) ui->OnMouseUp(1);
-                    if (capturedButtons & 2u) ui->OnMouseUp(2);
-                    if (capturedButtons & 4u) ui->OnMouseUp(3);
+                    if (capturedButtons & 1u)  ui->OnMouseUp(MouseButton::Left);
+                    if (capturedButtons & 2u)  ui->OnMouseUp(MouseButton::Middle);
+                    if (capturedButtons & 4u)  ui->OnMouseUp(MouseButton::Right);
+                    if (capturedButtons & 8u)  ui->OnMouseUp(MouseButton::Back);
+                    if (capturedButtons & 16u) ui->OnMouseUp(MouseButton::Forward);
                 }
                 capturedButtons = 0u;
                 return 0;
@@ -1316,23 +1421,37 @@ struct Win32PlatformWindow::Impl {
                 return 0;
 
             case WM_LBUTTONDOWN:
-                HandleMouseButtonDown(1, 1u, lParam);
+                HandleMouseButtonDown(MouseButton::Left, 1u, lParam);
                 return 0;
             case WM_LBUTTONUP:
-                HandleMouseButtonUp(1, 1u, lParam);
+                HandleMouseButtonUp(MouseButton::Left, 1u, lParam);
                 return 0;
             case WM_MBUTTONDOWN:
-                HandleMouseButtonDown(2, 2u, lParam);
+                HandleMouseButtonDown(MouseButton::Middle, 2u, lParam);
                 return 0;
             case WM_MBUTTONUP:
-                HandleMouseButtonUp(2, 2u, lParam);
+                HandleMouseButtonUp(MouseButton::Middle, 2u, lParam);
                 return 0;
             case WM_RBUTTONDOWN:
-                HandleMouseButtonDown(3, 4u, lParam);
+                HandleMouseButtonDown(MouseButton::Right, 4u, lParam);
                 return 0;
             case WM_RBUTTONUP:
-                HandleMouseButtonUp(3, 4u, lParam);
+                HandleMouseButtonUp(MouseButton::Right, 4u, lParam);
                 return 0;
+            case WM_XBUTTONDOWN:
+                if (GET_XBUTTON_WPARAM(wParam) == XBUTTON1) {
+                    HandleMouseButtonDown(MouseButton::Back, 8u, lParam);
+                } else if (GET_XBUTTON_WPARAM(wParam) == XBUTTON2) {
+                    HandleMouseButtonDown(MouseButton::Forward, 16u, lParam);
+                }
+                return TRUE;
+            case WM_XBUTTONUP:
+                if (GET_XBUTTON_WPARAM(wParam) == XBUTTON1) {
+                    HandleMouseButtonUp(MouseButton::Back, 8u, lParam);
+                } else if (GET_XBUTTON_WPARAM(wParam) == XBUTTON2) {
+                    HandleMouseButtonUp(MouseButton::Forward, 16u, lParam);
+                }
+                return TRUE;
 
             case WM_MOUSEWHEEL: {
                 if (ui) {
@@ -1363,7 +1482,7 @@ struct Win32PlatformWindow::Impl {
                 if (ui) {
                     const KeyModifiers mods = QueryWin32Modifiers();
                     ui->SetKeyModifiers(mods);
-                    const Key logicalKey = MapWin32VirtualKey(wParam);
+                    const Key logicalKey = MapWin32VirtualKey(wParam, lParam);
                     if (logicalKey != Key::None) {
                         ui->OnKeyDown(logicalKey, mods);
                     }
@@ -1375,11 +1494,17 @@ struct Win32PlatformWindow::Impl {
             }
 
             case WM_KEYUP:
-            case WM_SYSKEYUP:
+            case WM_SYSKEYUP: {
                 if (ui) {
-                    ui->SetKeyModifiers(QueryWin32Modifiers());
+                    const KeyModifiers mods = QueryWin32Modifiers();
+                    ui->SetKeyModifiers(mods);
+                    const Key logicalKey = MapWin32VirtualKey(wParam, lParam);
+                    if (logicalKey != Key::None) {
+                        ui->OnKeyUp(logicalKey, mods);
+                    }
                 }
                 return 0;
+            }
 
             case WM_CHAR: {
                 if (!ui) return 0;
@@ -1496,16 +1621,13 @@ struct Win32PlatformWindow::Impl {
 
             case WM_KILLFOCUS:
                 pendingHighSurrogate = 0u;
-                if (ui) {
-                    ui->OnTextCompositionEnd();
-                    if (capturedButtons != 0u) {
-                        if (capturedButtons & 1u) ui->OnMouseUp(1);
-                        if (capturedButtons & 2u) ui->OnMouseUp(2);
-                        if (capturedButtons & 4u) ui->OnMouseUp(3);
-                    }
-                    ui->SetKeyModifiers({});
-                }
                 capturedButtons = 0u;
+                if (::GetCapture() == hWnd) {
+                    ::ReleaseCapture();
+                }
+                if (ui) {
+                    ui->OnFocusLost();
+                }
                 return 0;
 
             default:
@@ -1647,26 +1769,22 @@ bool Win32PlatformWindow::Create(
         );
     }
     ::DragAcceptFiles(m_impl->hwnd, TRUE);
-    if (const auto iconAsset = Assets::Find("assets/guikit-icon-inter850-1024.png"); iconAsset && !iconAsset->Empty()) {
+    if (!desc.iconPixels.Empty()) {
+        m_impl->ApplyIconPixels(desc.iconPixels);
+    } else if (const auto iconAsset = Assets::Find("assets/guikit-icon-inter850-1024.png"); iconAsset && !iconAsset->Empty()) {
         keel::u32 srcW = 0u;
         keel::u32 srcH = 0u;
         keel::Array<keel::u32> rgba;
         if (DecodeImageFromMemory(iconAsset->Bytes(), srcW, srcH, rgba) && srcW > 0u && srcH > 0u) {
-            m_impl->iconBig = CreateDownsampledWin32Icon(rgba.data(), srcW, srcH, 64u);
-            m_impl->iconSmall = CreateDownsampledWin32Icon(rgba.data(), srcW, srcH, 32u);
-            if (m_impl->iconBig) {
-                ::SendMessageW(m_impl->hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(m_impl->iconBig));
-            }
-            if (m_impl->iconSmall) {
-                ::SendMessageW(m_impl->hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(m_impl->iconSmall));
-            }
+            m_impl->ApplyIconPixels(PixelRef(rgba.as_ref(), srcW, srcH));
         }
     }
     m_impl->UpdateDpiMetrics(QueryWindowDpi(m_impl->hwnd));
 
     // Preload system cursor handles
-    for (keel::usize i = 0u; i < 9u; ++i) {
-        m_impl->cursors[i] = ::LoadCursorW(nullptr, MapWin32CursorId(keel::from_underlying<CursorType>(i)));
+    for (keel::usize i = 0u; i < kCursorTypeCount; ++i) {
+        const LPCWSTR resId = MapWin32CursorId(keel::from_underlying<CursorType>(i));
+        m_impl->cursors[i] = resId ? ::LoadCursorW(nullptr, resId) : nullptr;
     }
 
     if (desc.graphicsApi != GraphicsApi::None) {
@@ -1845,8 +1963,12 @@ void Win32PlatformWindow::SetCursor(CursorType cursor) noexcept {
     if (!m_impl || cursor == m_impl->activeCursor) return;
     m_impl->activeCursor = cursor;
     if (m_impl->inSizeMove) return;
+    if (cursor == CursorType::Hidden) {
+        ::SetCursor(nullptr);
+        return;
+    }
     const keel::usize idx = keel::as<keel::usize>(cursor);
-    if (idx < 9u && m_impl->cursors[idx]) {
+    if (idx < kCursorTypeCount && m_impl->cursors[idx]) {
         ::SetCursor(m_impl->cursors[idx]);
     }
 }
@@ -1874,6 +1996,12 @@ void Win32PlatformWindow::SetTitle(keel::StringRef title) noexcept {
     if (!m_impl || !m_impl->hwnd) return;
     const keel::Array<wchar_t> wideTitle = Utf8ToWideZ(title);
     (void)::SetWindowTextW(m_impl->hwnd, wideTitle.data());
+}
+
+void Win32PlatformWindow::SetWindowIcon(PixelRef pixels) noexcept {
+    if (m_impl) {
+        m_impl->ApplyIconPixels(pixels);
+    }
 }
 
 void Win32PlatformWindow::Minimize() noexcept {
@@ -2255,6 +2383,7 @@ void Win32PlatformWindow::SetCursor(CursorType) noexcept {}
 void Win32PlatformWindow::SetTextInputActive(bool, Rect) noexcept {}
 void Win32PlatformWindow::OpenUrl(keel::StringRef) const noexcept {}
 void Win32PlatformWindow::SetTitle(keel::StringRef) noexcept {}
+void Win32PlatformWindow::SetWindowIcon(PixelRef) noexcept {}
 void Win32PlatformWindow::Minimize() noexcept {}
 void Win32PlatformWindow::Maximize() noexcept {}
 void Win32PlatformWindow::Restore() noexcept {}

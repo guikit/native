@@ -208,9 +208,14 @@ static constexpr keel::u32 kWpCursorShapeDevSetShape      = 1u;
 
 static constexpr keel::u32 kWpCursorShapeDefault          = 1u;
 static constexpr keel::u32 kWpCursorShapePointer          = 4u;
+static constexpr keel::u32 kWpCursorShapeProgress         = 5u;
+static constexpr keel::u32 kWpCursorShapeWait             = 6u;
+static constexpr keel::u32 kWpCursorShapeCrosshair        = 8u;
 static constexpr keel::u32 kWpCursorShapeText             = 9u;
 static constexpr keel::u32 kWpCursorShapeMove             = 13u;
 static constexpr keel::u32 kWpCursorShapeNotAllowed       = 15u;
+static constexpr keel::u32 kWpCursorShapeGrab             = 16u;
+static constexpr keel::u32 kWpCursorShapeGrabbing         = 17u;
 static constexpr keel::u32 kWpCursorShapeEResize          = 18u;
 static constexpr keel::u32 kWpCursorShapeNResize          = 19u;
 static constexpr keel::u32 kWpCursorShapeNeResize         = 20u;
@@ -223,6 +228,10 @@ static constexpr keel::u32 kWpCursorShapeEwResize         = 26u;
 static constexpr keel::u32 kWpCursorShapeNsResize         = 27u;
 static constexpr keel::u32 kWpCursorShapeNeswResize       = 28u;
 static constexpr keel::u32 kWpCursorShapeNwseResize       = 29u;
+static constexpr keel::u32 kWpCursorShapeColResize        = 30u;
+static constexpr keel::u32 kWpCursorShapeRowResize        = 31u;
+static constexpr keel::u32 kWpCursorShapeZoomIn           = 33u;
+static constexpr keel::u32 kWpCursorShapeZoomOut          = 34u;
 
 // Listener structs matching <wayland-client-protocol.h> & scanner output
 struct wl_registry_listener {

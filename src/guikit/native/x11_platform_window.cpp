@@ -99,6 +99,9 @@ struct X11Api {
     using PfnXutf8LookupString = keel::i32(*)(XIC, XKeyPressedEvent*, char*, keel::i32, KeySym*, Status*);
     using PfnXFilterEvent = Bool(*)(XEvent*, Window);
     using PfnXCreateFontCursor = Cursor(*)(Display*, keel::u32);
+    using PfnXCreateBitmapFromData = Pixmap(*)(Display*, Drawable, const char*, keel::u32, keel::u32);
+    using PfnXCreatePixmapCursor = Cursor(*)(Display*, Pixmap, Pixmap, XColor*, XColor*, keel::u32, keel::u32);
+    using PfnXFreePixmap = keel::i32(*)(Display*, Pixmap);
     using PfnXDefineCursor = keel::i32(*)(Display*, Window, Cursor);
     using PfnXUndefineCursor = keel::i32(*)(Display*, Window);
     using PfnXFreeCursor = keel::i32(*)(Display*, Cursor);
@@ -150,6 +153,9 @@ struct X11Api {
     PfnXutf8LookupString Utf8LookupString{nullptr};
     PfnXFilterEvent FilterEvent{nullptr};
     PfnXCreateFontCursor CreateFontCursor{nullptr};
+    PfnXCreateBitmapFromData CreateBitmapFromData{nullptr};
+    PfnXCreatePixmapCursor CreatePixmapCursor{nullptr};
+    PfnXFreePixmap FreePixmap{nullptr};
     PfnXDefineCursor DefineCursor{nullptr};
     PfnXUndefineCursor UndefineCursor{nullptr};
     PfnXFreeCursor FreeCursor{nullptr};
@@ -208,6 +214,9 @@ struct X11Api {
         Utf8LookupString = lib.symbol<PfnXutf8LookupString>("Xutf8LookupString");
         FilterEvent = lib.symbol<PfnXFilterEvent>("XFilterEvent");
         CreateFontCursor = lib.symbol<PfnXCreateFontCursor>("XCreateFontCursor");
+        CreateBitmapFromData = lib.symbol<PfnXCreateBitmapFromData>("XCreateBitmapFromData");
+        CreatePixmapCursor = lib.symbol<PfnXCreatePixmapCursor>("XCreatePixmapCursor");
+        FreePixmap = lib.symbol<PfnXFreePixmap>("XFreePixmap");
         DefineCursor = lib.symbol<PfnXDefineCursor>("XDefineCursor");
         UndefineCursor = lib.symbol<PfnXUndefineCursor>("XUndefineCursor");
         FreeCursor = lib.symbol<PfnXFreeCursor>("XFreeCursor");
@@ -266,15 +275,26 @@ struct XSyncApi {
 
 [[nodiscard]] keel::u32 MapCursorShape(CursorType cursor) noexcept {
     switch (cursor) {
-        case CursorType::Pointer:    return XC_hand2;
+        case CursorType::Pointer:
+        case CursorType::Grab:
+        case CursorType::Grabbing:
+        case CursorType::ZoomIn:
+        case CursorType::ZoomOut:    return XC_hand2;
         case CursorType::Text:       return XC_xterm;
-        case CursorType::ResizeEW:   return XC_sb_h_double_arrow;
-        case CursorType::ResizeNS:   return XC_sb_v_double_arrow;
+        case CursorType::Crosshair:  return XC_crosshair;
+        case CursorType::ResizeEW:
+        case CursorType::ResizeCol:  return XC_sb_h_double_arrow;
+        case CursorType::ResizeNS:
+        case CursorType::ResizeRow:  return XC_sb_v_double_arrow;
         case CursorType::ResizeNWSE: return XC_top_left_corner;
         case CursorType::ResizeNESW: return XC_top_right_corner;
         case CursorType::Move:       return XC_fleur;
+        case CursorType::Wait:
+        case CursorType::Progress:   return XC_watch;
         case CursorType::NotAllowed: return XC_X_cursor;
+        case CursorType::Hidden:
         case CursorType::Default:
+        case CursorType::Count:
         default:                     return XC_left_ptr;
     }
 }
@@ -302,6 +322,7 @@ struct XSyncApi {
     mods.shift = (state & ShiftMask) != 0u;
     mods.ctrl = (state & ControlMask) != 0u;
     mods.alt = (state & Mod1Mask) != 0u;
+    mods.super = (state & Mod4Mask) != 0u;
     return mods;
 }
 
@@ -310,9 +331,10 @@ void AppendDownsampledNetWmIcon(
     const keel::u32* srcRgba,
     keel::u32 srcW,
     keel::u32 srcH,
+    keel::usize srcStride,
     keel::u32 dstDim
 ) {
-    if (!srcRgba || srcW == 0u || srcH == 0u || dstDim == 0u) return;
+    if (!srcRgba || srcW == 0u || srcH == 0u || srcStride < srcW || dstDim == 0u) return;
     outData.push_back(keel::as<X11Card>(dstDim));
     outData.push_back(keel::as<X11Card>(dstDim));
 
@@ -324,7 +346,7 @@ void AppendDownsampledNetWmIcon(
             const keel::u32 sx1 = keel::max(sx0 + 1u, ((x + 1u) * srcW) / dstDim);
             keel::u64 sumR = 0u, sumG = 0u, sumB = 0u, sumA = 0u, cnt = 0u;
             for (keel::u32 sy = sy0; sy < sy1 && sy < srcH; ++sy) {
-                const keel::u32* row = srcRgba + keel::as<keel::usize>(sy) * srcW;
+                const keel::u32* row = srcRgba + keel::as<keel::usize>(sy) * srcStride;
                 for (keel::u32 sx = sx0; sx < sx1 && sx < srcW; ++sx) {
                     const keel::u32 p = row[sx];
                     sumR += (p & 0xFFu);
@@ -421,7 +443,7 @@ struct X11PlatformWindow::Impl {
     bool resizeCursorOverride{false};
 
     CursorType activeCursor{CursorType::Default};
-    Cursor cursors[9]{};
+    Cursor cursors[kCursorTypeCount]{};
 
     WindowHostCallbacks callbacks{};
     Context* activeUi{nullptr};
@@ -707,25 +729,20 @@ struct X11PlatformWindow::Impl {
         x11.Flush(display);
     }
 
-    void ApplyWindowIcon() {
-        if (!display || window == 0 || !x11.ChangeProperty) return;
-        const auto iconAsset = Assets::Find("assets/guikit-icon-inter850-1024.png");
-        if (!iconAsset || iconAsset->Empty()) return;
-
-        keel::u32 srcW = 0u;
-        keel::u32 srcH = 0u;
-        keel::Array<keel::u32> rgba;
-        if (!DecodeImageFromMemory(iconAsset->Bytes(), srcW, srcH, rgba) || srcW == 0u || srcH == 0u) {
-            return;
-        }
+    void ApplyWindowIconPixels(PixelRef pixels) {
+        if (!display || window == 0 || !x11.ChangeProperty || pixels.Empty()) return;
+        const keel::u32 srcW = pixels.Width();
+        const keel::u32 srcH = pixels.Height();
+        const keel::usize srcStride = pixels.RowStride();
+        if (srcW == 0u || srcH == 0u || srcStride < srcW) return;
 
         const Atom netWmIcon = x11.InternAtom(display, "_NET_WM_ICON", False);
         if (netWmIcon == kX11None) return;
 
         keel::Array<X11Card> iconData;
         iconData.reserve(64u * 64u + 32u * 32u + 4u);
-        AppendDownsampledNetWmIcon(iconData, rgba.data(), srcW, srcH, 64u);
-        AppendDownsampledNetWmIcon(iconData, rgba.data(), srcW, srcH, 32u);
+        AppendDownsampledNetWmIcon(iconData, pixels.Data(), srcW, srcH, srcStride, 64u);
+        AppendDownsampledNetWmIcon(iconData, pixels.Data(), srcW, srcH, srcStride, 32u);
 
         (void)x11.ChangeProperty(
             display,
@@ -737,6 +754,22 @@ struct X11PlatformWindow::Impl {
             reinterpret_cast<const keel::u8*>(iconData.data()),
             keel::as<keel::i32>(iconData.size())
         );
+        if (x11.Flush) {
+            x11.Flush(display);
+        }
+    }
+
+    void ApplyDefaultWindowIcon() {
+        const auto iconAsset = Assets::Find("assets/guikit-icon-inter850-1024.png");
+        if (!iconAsset || iconAsset->Empty()) return;
+
+        keel::u32 srcW = 0u;
+        keel::u32 srcH = 0u;
+        keel::Array<keel::u32> rgba;
+        if (!DecodeImageFromMemory(iconAsset->Bytes(), srcW, srcH, rgba) || srcW == 0u || srcH == 0u) {
+            return;
+        }
+        ApplyWindowIconPixels(PixelRef(rgba.as_ref(), srcW, srcH));
     }
 
     void ApplyWindowStateFlags(const PlatformWindowDesc& desc) noexcept {
@@ -801,15 +834,27 @@ struct X11PlatformWindow::Impl {
     void ApplyRawCursor(CursorType cursor) noexcept {
         if (!display || window == 0) return;
         const auto idx = keel::as<keel::usize>(cursor);
-        if (idx >= 9u) return;
+        if (idx >= kCursorTypeCount) return;
         if (cursor == CursorType::Default) {
             if (x11.UndefineCursor) {
                 x11.UndefineCursor(display, window);
             }
             return;
         }
-        if (cursors[idx] == 0 && x11.CreateFontCursor) {
-            cursors[idx] = x11.CreateFontCursor(display, MapCursorShape(cursor));
+        if (cursors[idx] == 0) {
+            if (cursor == CursorType::Hidden) {
+                if (x11.CreateBitmapFromData && x11.CreatePixmapCursor && x11.FreePixmap) {
+                    static constexpr char kZeroBits[8] = {};
+                    const Pixmap blank = x11.CreateBitmapFromData(display, window, kZeroBits, 1u, 1u);
+                    if (blank != 0) {
+                        XColor dummy{};
+                        cursors[idx] = x11.CreatePixmapCursor(display, blank, blank, &dummy, &dummy, 0u, 0u);
+                        x11.FreePixmap(display, blank);
+                    }
+                }
+            } else if (x11.CreateFontCursor) {
+                cursors[idx] = x11.CreateFontCursor(display, MapCursorShape(cursor));
+            }
         }
         if (cursors[idx] != 0 && x11.DefineCursor) {
             x11.DefineCursor(display, window, cursors[idx]);
@@ -966,9 +1011,7 @@ struct X11PlatformWindow::Impl {
 
             case FocusOut:
                 focused = false;
-                ui.SetKeyModifiers({});
-                ui.InvalidateAll();
-                ui.RequestRepaint(2);
+                ui.OnFocusLost();
                 break;
 
             case PropertyNotify:
@@ -1011,22 +1054,26 @@ struct X11PlatformWindow::Impl {
                     }
                 }
                 ui.OnMouseMove(physPos);
-                if (ev.xbutton.button == 1) ui.OnMouseDown(1);
-                else if (ev.xbutton.button == 2) ui.OnMouseDown(2);
-                else if (ev.xbutton.button == 3) ui.OnMouseDown(3);
+                if (ev.xbutton.button == 1) ui.OnMouseDown(MouseButton::Left);
+                else if (ev.xbutton.button == 2) ui.OnMouseDown(MouseButton::Middle);
+                else if (ev.xbutton.button == 3) ui.OnMouseDown(MouseButton::Right);
                 else if (ev.xbutton.button == 4) ui.OnMouseWheel(0.0f, 1.0f);
                 else if (ev.xbutton.button == 5) ui.OnMouseWheel(0.0f, -1.0f);
                 else if (ev.xbutton.button == 6) ui.OnMouseWheel(1.0f, 0.0f);
                 else if (ev.xbutton.button == 7) ui.OnMouseWheel(-1.0f, 0.0f);
+                else if (ev.xbutton.button == 8) ui.OnMouseDown(MouseButton::Back);
+                else if (ev.xbutton.button == 9) ui.OnMouseDown(MouseButton::Forward);
                 break;
             }
 
             case ButtonRelease:
                 ui.SetKeyModifiers(ExtractX11Modifiers(ev.xbutton.state));
                 ui.OnMouseMove({keel::as<keel::f32>(ev.xbutton.x), keel::as<keel::f32>(ev.xbutton.y)});
-                if (ev.xbutton.button == 1) ui.OnMouseUp(1);
-                else if (ev.xbutton.button == 2) ui.OnMouseUp(2);
-                else if (ev.xbutton.button == 3) ui.OnMouseUp(3);
+                if (ev.xbutton.button == 1) ui.OnMouseUp(MouseButton::Left);
+                else if (ev.xbutton.button == 2) ui.OnMouseUp(MouseButton::Middle);
+                else if (ev.xbutton.button == 3) ui.OnMouseUp(MouseButton::Right);
+                else if (ev.xbutton.button == 8) ui.OnMouseUp(MouseButton::Back);
+                else if (ev.xbutton.button == 9) ui.OnMouseUp(MouseButton::Forward);
                 break;
 
             case KeyRelease: {
@@ -1035,7 +1082,12 @@ struct X11PlatformWindow::Impl {
                 if (ks == XK_Shift_L || ks == XK_Shift_R) mods.shift = false;
                 else if (ks == XK_Control_L || ks == XK_Control_R) mods.ctrl = false;
                 else if (ks == XK_Alt_L || ks == XK_Alt_R) mods.alt = false;
+                else if (ks == XK_Super_L || ks == XK_Super_R) mods.super = false;
                 ui.SetKeyModifiers(mods);
+                const Key logicalKey = linux_detail::MapLinuxKeySym(keel::as<keel::u32>(ks));
+                if (logicalKey != Key::None) {
+                    ui.OnKeyUp(logicalKey, mods);
+                }
                 break;
             }
 
@@ -1049,7 +1101,7 @@ struct X11PlatformWindow::Impl {
                     ui.OnKeyDown(logicalKey, mods);
                 }
 
-                if (!mods.ctrl && !mods.alt) {
+                if (!mods.ctrl && !mods.alt && !mods.super) {
                     char utf8Buf[64]{};
                     keel::i32 len = 0;
                     if (xic && x11.Utf8LookupString) {
@@ -1305,7 +1357,11 @@ bool X11PlatformWindow::Create(
         }
     }
 
-    m_impl->ApplyWindowIcon();
+    if (!desc.iconPixels.Empty()) {
+        m_impl->ApplyWindowIconPixels(desc.iconPixels);
+    } else {
+        m_impl->ApplyDefaultWindowIcon();
+    }
     m_impl->ApplyWindowStateFlags(desc);
 
     m_impl->wakeFd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -1493,6 +1549,12 @@ void X11PlatformWindow::SetTitle(keel::StringRef title) noexcept {
     m_impl->x11.Flush(m_impl->display);
 }
 
+void X11PlatformWindow::SetWindowIcon(PixelRef pixels) noexcept {
+    if (m_impl) {
+        m_impl->ApplyWindowIconPixels(pixels);
+    }
+}
+
 void X11PlatformWindow::Minimize() noexcept {
     if (!m_impl || !m_impl->display || m_impl->window == 0) return;
     if (m_impl->x11.IconifyWindow) {
@@ -1639,6 +1701,7 @@ void X11PlatformWindow::SetVsyncEnabled(bool) noexcept {}
 void X11PlatformWindow::SetCursor(CursorType) noexcept {}
 void X11PlatformWindow::OpenUrl(keel::StringRef) const noexcept {}
 void X11PlatformWindow::SetTitle(keel::StringRef) noexcept {}
+void X11PlatformWindow::SetWindowIcon(PixelRef) noexcept {}
 void X11PlatformWindow::Minimize() noexcept {}
 void X11PlatformWindow::Maximize() noexcept {}
 void X11PlatformWindow::Restore() noexcept {}

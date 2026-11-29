@@ -69,4 +69,17 @@ void RegisterNativePlatform(
     NativeRenderer renderer = NativeRenderer::Auto
 ) noexcept;
 
+#if !defined(GUIKIT_NATIVE_BUILDING_LIBRARY)
+namespace detail {
+struct NativeBackendAutoRegistrar {
+    NativeBackendAutoRegistrar() noexcept {
+        if (GetDefaultPlatform().createWindow == nullptr) {
+            RegisterNativePlatform();
+        }
+    }
+};
+inline const NativeBackendAutoRegistrar g_nativeBackendAutoRegistrar{};
+} // namespace detail
+#endif
+
 } // namespace guikit::native

@@ -34,24 +34,41 @@ void* EmscriptenGlProcSentinel(const char* /*procName*/) noexcept {
     switch (cursor) {
         case CursorType::Pointer:    return "pointer";
         case CursorType::Text:       return "text";
+        case CursorType::Crosshair:  return "crosshair";
+        case CursorType::Move:       return "move";
+        case CursorType::Grab:       return "grab";
+        case CursorType::Grabbing:   return "grabbing";
         case CursorType::ResizeEW:   return "ew-resize";
         case CursorType::ResizeNS:   return "ns-resize";
         case CursorType::ResizeNWSE: return "nwse-resize";
         case CursorType::ResizeNESW: return "nesw-resize";
-        case CursorType::Move:       return "move";
+        case CursorType::ResizeRow:  return "row-resize";
+        case CursorType::ResizeCol:  return "col-resize";
+        case CursorType::Wait:       return "wait";
+        case CursorType::Progress:   return "progress";
         case CursorType::NotAllowed: return "not-allowed";
+        case CursorType::ZoomIn:     return "zoom-in";
+        case CursorType::ZoomOut:    return "zoom-out";
+        case CursorType::Hidden:     return "none";
         case CursorType::Default:
+        case CursorType::Count:
         default:                     return "default";
     }
 }
 
 [[nodiscard]] Key MapDomKey(keel::StringRef code, keel::StringRef key) noexcept {
+    if (key == "Insert" || code == "Insert") return Key::Insert;
     if (key == "Backspace" || code == "Backspace") return Key::Backspace;
     if (key == "Delete" || code == "Delete") return Key::Delete;
-    if (key == "Enter" || code == "Enter" || code == "NumpadEnter") return Key::Enter;
+    if (code == "NumpadEnter") return Key::NumpadEnter;
+    if (key == "Enter" || code == "Enter") return Key::Enter;
     if (key == "Escape" || code == "Escape") return Key::Escape;
     if (key == "Tab" || code == "Tab") return Key::Tab;
     if (code == "Space" || key == " ") return Key::Space;
+    if (key == "CapsLock" || code == "CapsLock") return Key::CapsLock;
+    if (key == "PrintScreen" || code == "PrintScreen") return Key::PrintScreen;
+    if (key == "Pause" || code == "Pause") return Key::Pause;
+
     if (key == "ArrowLeft" || code == "ArrowLeft") return Key::Left;
     if (key == "ArrowRight" || code == "ArrowRight") return Key::Right;
     if (key == "ArrowUp" || code == "ArrowUp") return Key::Up;
@@ -61,27 +78,55 @@ void* EmscriptenGlProcSentinel(const char* /*procName*/) noexcept {
     if (key == "PageUp" || code == "PageUp") return Key::PageUp;
     if (key == "PageDown" || code == "PageDown") return Key::PageDown;
 
-    // Match shortcuts by physical key code so Ctrl+C / Ctrl+V / Ctrl+Z work across non-Latin layouts
-    if (code == "KeyA") return Key::A;
-    if (code == "KeyC") return Key::C;
-    if (code == "KeyD") return Key::D;
-    if (code == "KeyF") return Key::F;
-    if (code == "KeyG") return Key::G;
-    if (code == "KeyH") return Key::H;
-    if (code == "KeyK") return Key::K;
-    if (code == "KeyV") return Key::V;
-    if (code == "KeyX") return Key::X;
-    if (code == "KeyY") return Key::Y;
-    if (code == "KeyZ") return Key::Z;
-    if (code == "Slash" || code == "NumpadDivide" || key == "/") return Key::Slash;
-    if (code == "Equal" || code == "NumpadAdd" || key == "+" || key == "=") return Key::Plus;
-    if (code == "Minus" || code == "NumpadSubtract" || key == "-") return Key::Minus;
-    if (code == "Digit0" || code == "Numpad0" || key == "0") return Key::Zero;
+    // Match letters & digits by physical key code so shortcuts work across non-Latin layouts
+    if (code.size() == 4u && code[0] == 'K' && code[1] == 'e' && code[2] == 'y') {
+        const char ch = code[3];
+        if (ch >= 'A' && ch <= 'Z') {
+            return keel::from_underlying<Key>(keel::as<keel::u16>(Key::A) + keel::as<keel::u16>(ch - 'A'));
+        }
+    }
+    if (code.size() == 6u && code.starts_with("Digit")) {
+        const char ch = code[5];
+        if (ch >= '0' && ch <= '9') {
+            return keel::from_underlying<Key>(keel::as<keel::u16>(Key::Digit0) + keel::as<keel::u16>(ch - '0'));
+        }
+    }
+    if (code.size() == 7u && code.starts_with("Numpad")) {
+        const char ch = code[6];
+        if (ch >= '0' && ch <= '9') {
+            return keel::from_underlying<Key>(keel::as<keel::u16>(Key::Numpad0) + keel::as<keel::u16>(ch - '0'));
+        }
+    }
+    if (code == "NumpadAdd") return Key::NumpadAdd;
+    if (code == "NumpadSubtract") return Key::NumpadSubtract;
+    if (code == "NumpadMultiply") return Key::NumpadMultiply;
+    if (code == "NumpadDivide") return Key::NumpadDivide;
+    if (code == "NumpadDecimal") return Key::NumpadDecimal;
+
+    if (code == "Minus" || key == "-") return Key::Minus;
+    if (code == "Equal" || key == "=" || key == "+") return Key::Equal;
+    if (code == "BracketLeft" || key == "[") return Key::LeftBracket;
+    if (code == "BracketRight" || key == "]") return Key::RightBracket;
+    if (code == "Backslash" || key == "\\") return Key::Backslash;
+    if (code == "Semicolon" || key == ";") return Key::Semicolon;
+    if (code == "Quote" || key == "'") return Key::Apostrophe;
+    if (code == "Backquote" || key == "`") return Key::Grave;
+    if (code == "Comma" || key == ",") return Key::Comma;
+    if (code == "Period" || key == ".") return Key::Period;
+    if (code == "Slash" || key == "/") return Key::Slash;
+
+    if (code == "F1" || key == "F1") return Key::F1;
+    if (code == "F2" || key == "F2") return Key::F2;
     if (code == "F3" || key == "F3") return Key::F3;
+    if (code == "F4" || key == "F4") return Key::F4;
     if (code == "F5" || key == "F5") return Key::F5;
+    if (code == "F6" || key == "F6") return Key::F6;
+    if (code == "F7" || key == "F7") return Key::F7;
+    if (code == "F8" || key == "F8") return Key::F8;
     if (code == "F9" || key == "F9") return Key::F9;
     if (code == "F10" || key == "F10") return Key::F10;
     if (code == "F11" || key == "F11") return Key::F11;
+    if (code == "F12" || key == "F12") return Key::F12;
     return Key::None;
 }
 
@@ -102,7 +147,7 @@ void* EmscriptenGlProcSentinel(const char* /*procName*/) noexcept {
         logicalKey == Key::Up || logicalKey == Key::Down ||
         logicalKey == Key::PageUp || logicalKey == Key::PageDown ||
         logicalKey == Key::Home || logicalKey == Key::End ||
-        logicalKey == Key::Space || logicalKey == Key::F3) {
+        logicalKey == Key::Space || logicalKey == Key::F3 || logicalKey == Key::F5) {
         return true;
     }
     if (mods.ctrl) {
@@ -110,20 +155,27 @@ void* EmscriptenGlProcSentinel(const char* /*procName*/) noexcept {
         if (logicalKey == Key::V) {
             return false;
         }
-        return logicalKey == Key::A || logicalKey == Key::C || logicalKey == Key::D ||
-               logicalKey == Key::F || logicalKey == Key::G || logicalKey == Key::H ||
-               logicalKey == Key::K || logicalKey == Key::X || logicalKey == Key::Y ||
-               logicalKey == Key::Z || logicalKey == Key::Plus || logicalKey == Key::Minus ||
-               logicalKey == Key::Zero || logicalKey == Key::Slash;
+        return logicalKey == Key::A || logicalKey == Key::B || logicalKey == Key::C ||
+               logicalKey == Key::D || logicalKey == Key::F || logicalKey == Key::G ||
+               logicalKey == Key::H || logicalKey == Key::I || logicalKey == Key::K ||
+               logicalKey == Key::N || logicalKey == Key::O || logicalKey == Key::P ||
+               logicalKey == Key::S || logicalKey == Key::W || logicalKey == Key::X ||
+               logicalKey == Key::Y || logicalKey == Key::Z || logicalKey == Key::Equal ||
+               logicalKey == Key::NumpadAdd || logicalKey == Key::Minus ||
+               logicalKey == Key::NumpadSubtract || logicalKey == Key::Digit0 ||
+               logicalKey == Key::Numpad0 || logicalKey == Key::Slash ||
+               logicalKey == Key::NumpadDivide;
     }
     return false;
 }
 
-[[nodiscard]] keel::i32 MapDomMouseButton(keel::u16 domButton) noexcept {
-    if (domButton == 0u) return 1; // Left
-    if (domButton == 1u) return 2; // Middle
-    if (domButton == 2u) return 3; // Right
-    return 0;
+[[nodiscard]] MouseButton MapDomMouseButton(keel::u16 domButton) noexcept {
+    if (domButton == 0u) return MouseButton::Left;
+    if (domButton == 1u) return MouseButton::Middle;
+    if (domButton == 2u) return MouseButton::Right;
+    if (domButton == 3u) return MouseButton::Back;
+    if (domButton == 4u) return MouseButton::Forward;
+    return MouseButton::Count;
 }
 
 // clang-format off
@@ -324,8 +376,8 @@ struct EmscriptenPlatformWindow::Impl {
         FocusBrowserCanvas();
         self->ApplyModifiers(e->ctrlKey, e->metaKey, e->shiftKey, e->altKey);
         self->ui->OnMouseMove(self->ClientToPhysical(keel::as<keel::f64>(e->clientX), keel::as<keel::f64>(e->clientY)));
-        const keel::i32 btn = MapDomMouseButton(keel::as<keel::u16>(e->button));
-        if (btn > 0) {
+        const MouseButton btn = MapDomMouseButton(keel::as<keel::u16>(e->button));
+        if (btn != MouseButton::Count) {
             self->ui->OnMouseDown(btn);
             self->hadEventSinceLastStep = true;
             return EM_TRUE;
@@ -338,8 +390,8 @@ struct EmscriptenPlatformWindow::Impl {
         if (!self || !self->ui || !e) return EM_FALSE;
         self->ApplyModifiers(e->ctrlKey, e->metaKey, e->shiftKey, e->altKey);
         self->ui->OnMouseMove(self->ClientToPhysical(keel::as<keel::f64>(e->clientX), keel::as<keel::f64>(e->clientY)));
-        const keel::i32 btn = MapDomMouseButton(keel::as<keel::u16>(e->button));
-        if (btn > 0) {
+        const MouseButton btn = MapDomMouseButton(keel::as<keel::u16>(e->button));
+        if (btn != MouseButton::Count) {
             self->ui->OnMouseUp(btn);
             self->hadEventSinceLastStep = true;
         }
@@ -374,7 +426,7 @@ struct EmscriptenPlatformWindow::Impl {
         const EmscriptenTouchPoint& tp = e->touches[0];
         self->touchActive = true;
         self->ui->OnMouseMove(self->ClientToPhysical(keel::as<keel::f64>(tp.clientX), keel::as<keel::f64>(tp.clientY)));
-        self->ui->OnMouseDown(1);
+        self->ui->OnMouseDown(MouseButton::Left);
         self->hadEventSinceLastStep = true;
         return EM_TRUE;
     }
@@ -396,7 +448,7 @@ struct EmscriptenPlatformWindow::Impl {
             self->ui->OnMouseMove(self->ClientToPhysical(keel::as<keel::f64>(tp.clientX), keel::as<keel::f64>(tp.clientY)));
         }
         self->touchActive = false;
-        self->ui->OnMouseUp(1);
+        self->ui->OnMouseUp(MouseButton::Left);
         self->hadEventSinceLastStep = true;
         return EM_TRUE;
     }
@@ -432,7 +484,15 @@ struct EmscriptenPlatformWindow::Impl {
     static EM_BOOL OnKeyUp(keel::i32 /*type*/, const EmscriptenKeyboardEvent* e, void* ud) noexcept {
         auto* self = static_cast<Impl*>(ud);
         if (!self || !self->ui || !e) return EM_FALSE;
-        self->ApplyModifiers(e->ctrlKey, e->metaKey, e->shiftKey, e->altKey);
+        KeyModifiers mods{};
+        mods.ctrl = (e->ctrlKey != 0) || (e->metaKey != 0);
+        mods.shift = (e->shiftKey != 0);
+        mods.alt = (e->altKey != 0);
+        self->ui->SetKeyModifiers(mods);
+        const Key logicalKey = MapDomKey(keel::StringRef(e->code), keel::StringRef(e->key));
+        if (logicalKey != Key::None) {
+            self->ui->OnKeyUp(logicalKey, mods);
+        }
         self->hadEventSinceLastStep = true;
         return EM_FALSE;
     }
@@ -440,8 +500,8 @@ struct EmscriptenPlatformWindow::Impl {
     static EM_BOOL OnBlur(keel::i32 /*type*/, const EmscriptenFocusEvent* /*e*/, void* ud) noexcept {
         auto* self = static_cast<Impl*>(ud);
         if (!self || !self->ui) return EM_FALSE;
-        self->ui->SetKeyModifiers({});
         self->touchActive = false;
+        self->ui->OnFocusLost();
         return EM_FALSE;
     }
 
