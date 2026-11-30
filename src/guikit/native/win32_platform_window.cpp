@@ -1532,7 +1532,7 @@ struct Win32PlatformWindow::Impl {
                     // Allow AltGr (Ctrl+Alt) characters while suppressing pure Ctrl shortcuts
                     if (!(mods.ctrl && !mods.alt)) {
                         char utf8Buf[4]{};
-                        const keel::usize len = keel::utf8_encode(codepoint, utf8Buf);
+                        const keel::usize len = keel::utf8_encode(codepoint, keel::MutStringRef(utf8Buf, sizeof(utf8Buf)));
                         if (len > 0u) {
                             ui->OnTextInput(keel::StringRef(utf8Buf, len));
                         }
