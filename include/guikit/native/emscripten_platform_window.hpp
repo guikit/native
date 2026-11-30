@@ -37,6 +37,8 @@ public:
 
     [[nodiscard]] keel::i32 GetFramebufferWidth() const noexcept override;
     [[nodiscard]] keel::i32 GetFramebufferHeight() const noexcept override;
+    [[nodiscard]] keel::i32 GetLogicalWidth() const noexcept override;
+    [[nodiscard]] keel::i32 GetLogicalHeight() const noexcept override;
     [[nodiscard]] keel::f32 GetDpiScale() const noexcept override;
     [[nodiscard]] keel::f32 GetDisplayPixelsPerMm() const noexcept override;
     [[nodiscard]] bool IsMinimized() const noexcept override;

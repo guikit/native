@@ -292,6 +292,8 @@ struct EmscriptenPlatformWindow::Impl {
 
     keel::i32 width{1280};
     keel::i32 height{720};
+    keel::i32 logicalWidth{1280};
+    keel::i32 logicalHeight{720};
     keel::f32 dpiScale{1.0f};
     bool highDpi{true};
     bool vsync{true};
@@ -317,10 +319,14 @@ struct EmscriptenPlatformWindow::Impl {
         if (dpr <= 0.1 || dpr > 8.0) {
             dpr = 1.0;
         }
+        const keel::i32 logW = keel::max(64, keel::round_i32(cssW));
+        const keel::i32 logH = keel::max(64, keel::round_i32(cssH));
         const keel::i32 physW = keel::max(64, keel::round_i32(cssW * dpr));
         const keel::i32 physH = keel::max(64, keel::round_i32(cssH * dpr));
         const keel::f32 newDpr = keel::as<keel::f32>(dpr);
 
+        logicalWidth = logW;
+        logicalHeight = logH;
         if (physW != width || physH != height || keel::abs(newDpr - dpiScale) > 0.01f) {
             width = physW;
             height = physH;
@@ -590,9 +596,15 @@ bool EmscriptenPlatformWindow::Create(
     m_impl->callbacks = keel::move(callbacks);
     m_impl->highDpi = desc.highDpi;
     m_impl->vsync = desc.vsync;
-    m_impl->width = keel::max(desc.width, 64);
-    m_impl->height = keel::max(desc.height, 64);
-    m_impl->dpiScale = 1.0f;
+    m_impl->logicalWidth = keel::max(desc.width, 64);
+    m_impl->logicalHeight = keel::max(desc.height, 64);
+    keel::f64 initDpr = desc.highDpi ? emscripten_get_device_pixel_ratio() : 1.0;
+    if (initDpr <= 0.1 || initDpr > 8.0) {
+        initDpr = 1.0;
+    }
+    m_impl->dpiScale = keel::as<keel::f32>(initDpr);
+    m_impl->width = keel::max(64, keel::round_i32(keel::as<keel::f64>(m_impl->logicalWidth) * initDpr));
+    m_impl->height = keel::max(64, keel::round_i32(keel::as<keel::f64>(m_impl->logicalHeight) * initDpr));
     m_impl->minimized = false;
     m_impl->skipRenderThisStep = false;
     m_impl->hadEventSinceLastStep = true;
@@ -757,6 +769,14 @@ keel::i32 EmscriptenPlatformWindow::GetFramebufferHeight() const noexcept {
     return m_impl ? m_impl->height : 0;
 }
 
+keel::i32 EmscriptenPlatformWindow::GetLogicalWidth() const noexcept {
+    return m_impl ? m_impl->logicalWidth : 0;
+}
+
+keel::i32 EmscriptenPlatformWindow::GetLogicalHeight() const noexcept {
+    return m_impl ? m_impl->logicalHeight : 0;
+}
+
 keel::f32 EmscriptenPlatformWindow::GetDpiScale() const noexcept {
     return m_impl ? m_impl->dpiScale : 1.0f;
 }
@@ -855,6 +875,8 @@ void EmscriptenPlatformWindow::SwapBuffers() noexcept {}
 GlProcAddressFn EmscriptenPlatformWindow::GetGlProcAddressFn() const noexcept { return nullptr; }
 keel::i32 EmscriptenPlatformWindow::GetFramebufferWidth() const noexcept { return 0; }
 keel::i32 EmscriptenPlatformWindow::GetFramebufferHeight() const noexcept { return 0; }
+keel::i32 EmscriptenPlatformWindow::GetLogicalWidth() const noexcept { return 0; }
+keel::i32 EmscriptenPlatformWindow::GetLogicalHeight() const noexcept { return 0; }
 keel::f32 EmscriptenPlatformWindow::GetDpiScale() const noexcept { return 1.0f; }
 keel::f32 EmscriptenPlatformWindow::GetDisplayPixelsPerMm() const noexcept { return 96.0f / 25.4f; }
 bool EmscriptenPlatformWindow::IsMinimized() const noexcept { return false; }

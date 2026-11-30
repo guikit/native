@@ -1270,6 +1270,14 @@ keel::i32 WaylandPlatformWindow::GetFramebufferHeight() const noexcept {
     return m_impl ? m_impl->fbHeight : 0;
 }
 
+keel::i32 WaylandPlatformWindow::GetLogicalWidth() const noexcept {
+    return m_impl ? m_impl->logicalWidth : 0;
+}
+
+keel::i32 WaylandPlatformWindow::GetLogicalHeight() const noexcept {
+    return m_impl ? m_impl->logicalHeight : 0;
+}
+
 keel::f32 WaylandPlatformWindow::GetDpiScale() const noexcept {
     return m_impl ? m_impl->dpiScale : 1.0f;
 }
@@ -1479,6 +1487,8 @@ void WaylandPlatformWindow::SwapBuffers() noexcept {}
 GlProcAddressFn WaylandPlatformWindow::GetGlProcAddressFn() const noexcept { return nullptr; }
 keel::i32 WaylandPlatformWindow::GetFramebufferWidth() const noexcept { return 0; }
 keel::i32 WaylandPlatformWindow::GetFramebufferHeight() const noexcept { return 0; }
+keel::i32 WaylandPlatformWindow::GetLogicalWidth() const noexcept { return 0; }
+keel::i32 WaylandPlatformWindow::GetLogicalHeight() const noexcept { return 0; }
 keel::f32 WaylandPlatformWindow::GetDpiScale() const noexcept { return 1.0f; }
 keel::f32 WaylandPlatformWindow::GetDisplayPixelsPerMm() const noexcept { return 96.0f / 25.4f; }
 bool WaylandPlatformWindow::IsMinimized() const noexcept { return false; }

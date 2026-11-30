@@ -37,6 +37,7 @@ static constexpr Atom kX11XaString = 31u;
 #undef RootWindow
 #undef ConnectionNumber
 #undef DisplayWidth
+#undef DisplayHeight
 #undef DisplayWidthMM
 #else
 #define GUIKIT_NATIVE_COMPILE_X11 0
@@ -107,6 +108,7 @@ struct X11Api {
     using PfnXFreeCursor = keel::i32(*)(Display*, Cursor);
     using PfnXConnectionNumber = keel::i32(*)(Display*);
     using PfnXDisplayWidth = keel::i32(*)(Display*, keel::i32);
+    using PfnXDisplayHeight = keel::i32(*)(Display*, keel::i32);
     using PfnXDisplayWidthMM = keel::i32(*)(Display*, keel::i32);
     using PfnXResourceManagerString = char*(*)(Display*);
     using PfnXSetSelectionOwner = keel::i32(*)(Display*, Atom, Window, Time);
@@ -161,6 +163,7 @@ struct X11Api {
     PfnXFreeCursor FreeCursor{nullptr};
     PfnXConnectionNumber ConnectionNumber{nullptr};
     PfnXDisplayWidth DisplayWidth{nullptr};
+    PfnXDisplayHeight DisplayHeight{nullptr};
     PfnXDisplayWidthMM DisplayWidthMM{nullptr};
     PfnXResourceManagerString ResourceManagerString{nullptr};
     PfnXSetSelectionOwner SetSelectionOwner{nullptr};
@@ -222,6 +225,7 @@ struct X11Api {
         FreeCursor = lib.symbol<PfnXFreeCursor>("XFreeCursor");
         ConnectionNumber = lib.symbol<PfnXConnectionNumber>("XConnectionNumber");
         DisplayWidth = lib.symbol<PfnXDisplayWidth>("XDisplayWidth");
+        DisplayHeight = lib.symbol<PfnXDisplayHeight>("XDisplayHeight");
         DisplayWidthMM = lib.symbol<PfnXDisplayWidthMM>("XDisplayWidthMM");
         ResourceManagerString = lib.symbol<PfnXResourceManagerString>("XResourceManagerString");
         SetSelectionOwner = lib.symbol<PfnXSetSelectionOwner>("XSetSelectionOwner");
@@ -315,6 +319,56 @@ struct XSyncApi {
     }
     if (!hasDigit || val < 48.0f || val > 480.0f) return 1.0f;
     return keel::clamp(val / 96.0f, 0.75f, 4.0f);
+}
+
+void QueryX11WorkArea(
+    const X11Api& x11,
+    Display* display,
+    keel::i32 screen,
+    Window root,
+    bool fullscreen,
+    keel::i32& outWorkW,
+    keel::i32& outWorkH
+) noexcept {
+    outWorkW = x11.DisplayWidth ? x11.DisplayWidth(display, screen) : 0;
+    outWorkH = x11.DisplayHeight ? x11.DisplayHeight(display, screen) : 0;
+    if (fullscreen || !x11.InternAtom || !x11.GetWindowProperty || !x11.Free) {
+        return;
+    }
+    const Atom netWorkArea = x11.InternAtom(display, "_NET_WORKAREA", True);
+    if (netWorkArea == kX11None) {
+        return;
+    }
+    Atom actualType = kX11None;
+    keel::i32 actualFormat = 0;
+    X11Card nItems = 0u;
+    X11Card bytesAfter = 0u;
+    keel::u8* propData = nullptr;
+    if (x11.GetWindowProperty(
+            display,
+            root,
+            netWorkArea,
+            0,
+            4,
+            False,
+            kX11XaCardinal,
+            &actualType,
+            &actualFormat,
+            &nItems,
+            &bytesAfter,
+            &propData
+        ) == Success && propData != nullptr) {
+        if (actualType == kX11XaCardinal && actualFormat == 32 && nItems >= 4u) {
+            const auto* vals = reinterpret_cast<const X11Card*>(propData);
+            const keel::i32 waW = keel::as<keel::i32>(vals[2]);
+            const keel::i32 waH = keel::as<keel::i32>(vals[3]);
+            if (waW >= 128 && waH >= 128) {
+                outWorkW = waW;
+                outWorkH = waH;
+            }
+        }
+        x11.Free(propData);
+    }
 }
 
 [[nodiscard]] KeyModifiers ExtractX11Modifiers(keel::u32 state) noexcept {
@@ -1180,8 +1234,6 @@ bool X11PlatformWindow::Create(
     }
 
     m_impl->screen = m_impl->x11.DefaultScreen(m_impl->display);
-    m_impl->width = keel::max(desc.width, 64);
-    m_impl->height = keel::max(desc.height, 64);
     m_impl->vsync = desc.vsync;
     m_impl->closeRequested = false;
     m_impl->minimized = false;
@@ -1193,6 +1245,9 @@ bool X11PlatformWindow::Create(
     } else {
         m_impl->dpiScale = 1.0f;
     }
+    if (m_impl->dpiScale < 0.5f) {
+        m_impl->dpiScale = 1.0f;
+    }
     if (m_impl->x11.DisplayWidth && m_impl->x11.DisplayWidthMM) {
         const keel::i32 pxW = m_impl->x11.DisplayWidth(m_impl->display, m_impl->screen);
         const keel::i32 mmW = m_impl->x11.DisplayWidthMM(m_impl->display, m_impl->screen);
@@ -1202,6 +1257,30 @@ bool X11PlatformWindow::Create(
             m_impl->pixelsPerMm = (96.0f * m_impl->dpiScale) / 25.4f;
         }
     }
+
+    const Window root = m_impl->x11.RootWindow(m_impl->display, m_impl->screen);
+    keel::i32 workW = 0;
+    keel::i32 workH = 0;
+    QueryX11WorkArea(m_impl->x11, m_impl->display, m_impl->screen, root, desc.fullscreen, workW, workH);
+
+    const keel::i32 minDpW = keel::max(desc.minWidth, 64);
+    const keel::i32 minDpH = keel::max(desc.minHeight, 64);
+    const keel::i32 reqDpW = keel::max(desc.width, minDpW);
+    const keel::i32 reqDpH = keel::max(desc.height, minDpH);
+    keel::i32 minPhysW = keel::max(64, keel::round_i32(keel::as<keel::f32>(minDpW) * m_impl->dpiScale));
+    keel::i32 minPhysH = keel::max(64, keel::round_i32(keel::as<keel::f32>(minDpH) * m_impl->dpiScale));
+    keel::i32 initPhysW = keel::max(minPhysW, keel::round_i32(keel::as<keel::f32>(reqDpW) * m_impl->dpiScale));
+    keel::i32 initPhysH = keel::max(minPhysH, keel::round_i32(keel::as<keel::f32>(reqDpH) * m_impl->dpiScale));
+    if (workW >= 128) {
+        minPhysW = keel::min(minPhysW, workW);
+        initPhysW = keel::clamp(initPhysW, minPhysW, workW);
+    }
+    if (workH >= 128) {
+        minPhysH = keel::min(minPhysH, workH);
+        initPhysH = keel::clamp(initPhysH, minPhysH, workH);
+    }
+    m_impl->width = initPhysW;
+    m_impl->height = initPhysH;
 
     // 1. Initialize EGL display and pick config FIRST so the X11 window visual matches EGL_NATIVE_VISUAL_ID
     const bool useEgl = (desc.graphicsApi != GraphicsApi::None);
@@ -1217,7 +1296,6 @@ bool X11PlatformWindow::Create(
         }
     }
 
-    const Window root = m_impl->x11.RootWindow(m_impl->display, m_impl->screen);
     const X11Long eventMask =
         ExposureMask | StructureNotifyMask | PropertyChangeMask |
         KeyPressMask | KeyReleaseMask |
@@ -1340,8 +1418,8 @@ bool X11PlatformWindow::Create(
         XSizeHints* hints = m_impl->x11.AllocSizeHints();
         if (hints) {
             hints->flags = PMinSize;
-            hints->min_width = desc.minWidth;
-            hints->min_height = desc.minHeight;
+            hints->min_width = minPhysW;
+            hints->min_height = minPhysH;
             if (!desc.resizable) {
                 hints->flags |= PMaxSize;
                 hints->max_width = m_impl->width;

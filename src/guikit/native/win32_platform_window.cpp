@@ -84,6 +84,7 @@ using PfnSetProcessDpiAwarenessContext = BOOL(WINAPI*)(HANDLE);
 using PfnSetProcessDpiAwareness = HRESULT(WINAPI*)(keel::i32);
 using PfnSetProcessDPIAware = BOOL(WINAPI*)();
 using PfnGetDpiForWindow = UINT(WINAPI*)(HWND);
+using PfnGetDpiForSystem = UINT(WINAPI*)();
 using PfnAdjustWindowRectExForDpi = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
 using PfnDwmSetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
 struct Win32DwmMargins {
@@ -214,13 +215,21 @@ void EnableBestProcessDpiAwareness() noexcept {
 }
 
 [[nodiscard]] UINT QueryWindowDpi(HWND hwnd) noexcept {
-    if (hwnd) {
-        if (HMODULE user32 = ::GetModuleHandleW(L"user32.dll")) {
+    if (HMODULE user32 = ::GetModuleHandleW(L"user32.dll")) {
+        if (hwnd) {
             auto getDpiForWin = CastWin32Proc<PfnGetDpiForWindow>(
                 ::GetProcAddress(user32, "GetDpiForWindow")
             );
             if (getDpiForWin) {
                 const UINT dpi = getDpiForWin(hwnd);
+                if (dpi >= 48u) return dpi;
+            }
+        } else {
+            auto getDpiForSys = CastWin32Proc<PfnGetDpiForSystem>(
+                ::GetProcAddress(user32, "GetDpiForSystem")
+            );
+            if (getDpiForSys) {
+                const UINT dpi = getDpiForSys();
                 if (dpi >= 48u) return dpi;
             }
         }
@@ -235,6 +244,86 @@ void EnableBestProcessDpiAwareness() noexcept {
         ::ReleaseDC(hwnd, dc);
     }
     return dpi;
+}
+
+[[nodiscard]] keel::i32 ScaleDpToPhys(keel::i32 dp, UINT dpi, bool highDpi) noexcept {
+    const keel::i32 safeDp = keel::max(dp, 1);
+    const keel::f32 rawScale = highDpi ? (keel::as<keel::f32>(dpi) / 96.0f) : 1.0f;
+    const keel::f32 scale = (rawScale >= 0.5f) ? rawScale : 1.0f;
+    return keel::max(1, keel::round_i32(keel::as<keel::f32>(safeDp) * scale));
+}
+
+void AdjustOuterRectForDpi(RECT& rc, DWORD style, DWORD exStyle, UINT dpi) noexcept {
+    bool adjusted = false;
+    if (HMODULE user32 = ::GetModuleHandleW(L"user32.dll")) {
+        auto adjDpi = CastWin32Proc<PfnAdjustWindowRectExForDpi>(
+            ::GetProcAddress(user32, "AdjustWindowRectExForDpi")
+        );
+        if (adjDpi) {
+            adjusted = (adjDpi(&rc, style, FALSE, exStyle, dpi) != FALSE);
+        }
+    }
+    if (!adjusted) {
+        (void)::AdjustWindowRectEx(&rc, style, FALSE, exStyle);
+    }
+}
+
+void ClientDpToOuterSize(
+    keel::i32 dpW,
+    keel::i32 dpH,
+    UINT dpi,
+    bool highDpi,
+    bool customTitleBar,
+    bool fullscreen,
+    DWORD style,
+    DWORD exStyle,
+    keel::i32& outW,
+    keel::i32& outH
+) noexcept {
+    const keel::i32 physW = ScaleDpToPhys(dpW, dpi, highDpi);
+    const keel::i32 physH = ScaleDpToPhys(dpH, dpi, highDpi);
+    if (customTitleBar || fullscreen) {
+        outW = physW;
+        outH = physH;
+        return;
+    }
+    RECT rc{0, 0, physW, physH};
+    AdjustOuterRectForDpi(rc, style, exStyle, dpi);
+    outW = keel::max(1, keel::as<keel::i32>(rc.right - rc.left));
+    outH = keel::max(1, keel::as<keel::i32>(rc.bottom - rc.top));
+}
+
+void ClampWindowRectToMonitorWorkArea(
+    HWND hwnd,
+    keel::i32 minOuterW,
+    keel::i32 minOuterH,
+    keel::i32& ioX,
+    keel::i32& ioY,
+    keel::i32& ioOuterW,
+    keel::i32& ioOuterH
+) noexcept {
+    HMONITOR hmon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if (!hmon) {
+        return;
+    }
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!::GetMonitorInfoW(hmon, &mi)) {
+        return;
+    }
+    const keel::i32 workLeft = keel::as<keel::i32>(mi.rcWork.left);
+    const keel::i32 workTop = keel::as<keel::i32>(mi.rcWork.top);
+    const keel::i32 workRight = keel::as<keel::i32>(mi.rcWork.right);
+    const keel::i32 workBottom = keel::as<keel::i32>(mi.rcWork.bottom);
+    const keel::i32 workW = keel::max(1, workRight - workLeft);
+    const keel::i32 workH = keel::max(1, workBottom - workTop);
+
+    const keel::i32 effMinW = keel::min(keel::max(1, minOuterW), workW);
+    const keel::i32 effMinH = keel::min(keel::max(1, minOuterH), workH);
+    ioOuterW = keel::clamp(ioOuterW, effMinW, workW);
+    ioOuterH = keel::clamp(ioOuterH, effMinH, workH);
+    ioX = keel::clamp(ioX, workLeft, keel::max(workLeft, workRight - ioOuterW));
+    ioY = keel::clamp(ioY, workTop, keel::max(workTop, workBottom - ioOuterH));
 }
 
 [[nodiscard]] keel::f32 QueryHdcPixelsPerMm(HDC hdc) noexcept {
@@ -1206,30 +1295,36 @@ struct Win32PlatformWindow::Impl {
 
             case WM_GETMINMAXINFO: {
                 auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-                if (mmi && minWidth > 0 && minHeight > 0) {
-                    if (customTitleBar && !fullscreen) {
-                        const keel::f32 safeDpi = (dpiScale > 0.1f) ? dpiScale : 1.0f;
-                        mmi->ptMinTrackSize.x = keel::round_i32(keel::as<keel::f32>(minWidth) * safeDpi);
-                        mmi->ptMinTrackSize.y = keel::round_i32(keel::as<keel::f32>(minHeight) * safeDpi);
-                        return 0;
-                    }
-                    RECT rc{0, 0, minWidth, minHeight};
+                if (mmi && minWidth > 0 && minHeight > 0 && !fullscreen) {
+                    const UINT dpi = QueryWindowDpi(hWnd);
                     const DWORD style = keel::as<DWORD>(::GetWindowLongPtrW(hWnd, GWL_STYLE));
                     const DWORD exStyle = keel::as<DWORD>(::GetWindowLongPtrW(hWnd, GWL_EXSTYLE));
-                    bool adjusted = false;
-                    if (HMODULE user32 = ::GetModuleHandleW(L"user32.dll")) {
-                        auto adjDpi = CastWin32Proc<PfnAdjustWindowRectExForDpi>(
-                            ::GetProcAddress(user32, "AdjustWindowRectExForDpi")
-                        );
-                        if (adjDpi) {
-                            adjusted = (adjDpi(&rc, style, FALSE, exStyle, QueryWindowDpi(hWnd)) != FALSE);
+                    keel::i32 minOuterW = 0;
+                    keel::i32 minOuterH = 0;
+                    ClientDpToOuterSize(
+                        minWidth,
+                        minHeight,
+                        dpi,
+                        highDpi,
+                        customTitleBar,
+                        fullscreen,
+                        style,
+                        exStyle,
+                        minOuterW,
+                        minOuterH
+                    );
+                    if (HMONITOR hmon = ::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST)) {
+                        MONITORINFO mi{};
+                        mi.cbSize = sizeof(mi);
+                        if (::GetMonitorInfoW(hmon, &mi)) {
+                            const keel::i32 workW = keel::max(1, keel::as<keel::i32>(mi.rcWork.right - mi.rcWork.left));
+                            const keel::i32 workH = keel::max(1, keel::as<keel::i32>(mi.rcWork.bottom - mi.rcWork.top));
+                            minOuterW = keel::min(minOuterW, workW);
+                            minOuterH = keel::min(minOuterH, workH);
                         }
                     }
-                    if (!adjusted) {
-                        (void)::AdjustWindowRectEx(&rc, style, FALSE, exStyle);
-                    }
-                    mmi->ptMinTrackSize.x = rc.right - rc.left;
-                    mmi->ptMinTrackSize.y = rc.bottom - rc.top;
+                    mmi->ptMinTrackSize.x = minOuterW;
+                    mmi->ptMinTrackSize.y = minOuterH;
                     return 0;
                 }
                 break;
@@ -1739,25 +1834,47 @@ bool Win32PlatformWindow::Create(
     }
     const DWORD exStyle = WS_EX_APPWINDOW;
 
-    keel::i32 reqW = keel::max(desc.width, 64);
-    keel::i32 reqH = keel::max(desc.height, 64);
+    const keel::i32 reqDpW = keel::max(desc.width, m_impl->minWidth);
+    const keel::i32 reqDpH = keel::max(desc.height, m_impl->minHeight);
+    const UINT initialDpi = QueryWindowDpi(nullptr);
     keel::i32 winX = CW_USEDEFAULT;
     keel::i32 winY = CW_USEDEFAULT;
+    keel::i32 outerW = 0;
+    keel::i32 outerH = 0;
 
     m_impl->fullscreen = desc.fullscreen;
     if (desc.fullscreen) {
-        reqW = ::GetSystemMetrics(SM_CXSCREEN);
-        reqH = ::GetSystemMetrics(SM_CYSCREEN);
+        outerW = ::GetSystemMetrics(SM_CXSCREEN);
+        outerH = ::GetSystemMetrics(SM_CYSCREEN);
         winX = 0;
         winY = 0;
+        POINT curPt{};
+        if (::GetCursorPos(&curPt)) {
+            if (HMONITOR hmon = ::MonitorFromPoint(curPt, MONITOR_DEFAULTTOPRIMARY)) {
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (::GetMonitorInfoW(hmon, &mi)) {
+                    winX = keel::as<keel::i32>(mi.rcMonitor.left);
+                    winY = keel::as<keel::i32>(mi.rcMonitor.top);
+                    outerW = keel::max(1, keel::as<keel::i32>(mi.rcMonitor.right - mi.rcMonitor.left));
+                    outerH = keel::max(1, keel::as<keel::i32>(mi.rcMonitor.bottom - mi.rcMonitor.top));
+                }
+            }
+        }
+    } else {
+        ClientDpToOuterSize(
+            reqDpW,
+            reqDpH,
+            initialDpi,
+            m_impl->highDpi,
+            m_impl->customTitleBar,
+            false,
+            style,
+            exStyle,
+            outerW,
+            outerH
+        );
     }
-
-    RECT rc{0, 0, reqW, reqH};
-    if (!m_impl->customTitleBar) {
-        (void)::AdjustWindowRectEx(&rc, style, FALSE, exStyle);
-    }
-    const keel::i32 outerW = rc.right - rc.left;
-    const keel::i32 outerH = rc.bottom - rc.top;
 
     const keel::Array<wchar_t> wideTitle = Utf8ToWideZ(desc.title);
     m_impl->hwnd = ::CreateWindowExW(
@@ -1787,13 +1904,64 @@ bool Win32PlatformWindow::Create(
             const Win32DwmMargins margins{0, 0, 0, 1};
             (void)m_impl->dwmExtendFrameIntoClientArea(m_impl->hwnd, &margins);
         }
+    }
+
+    const UINT actualDpi = QueryWindowDpi(m_impl->hwnd);
+    m_impl->UpdateDpiMetrics(actualDpi);
+
+    if (!desc.fullscreen) {
+        keel::i32 targetOuterW = 0;
+        keel::i32 targetOuterH = 0;
+        keel::i32 minOuterW = 0;
+        keel::i32 minOuterH = 0;
+        ClientDpToOuterSize(
+            reqDpW,
+            reqDpH,
+            actualDpi,
+            m_impl->highDpi,
+            m_impl->customTitleBar,
+            false,
+            style,
+            exStyle,
+            targetOuterW,
+            targetOuterH
+        );
+        ClientDpToOuterSize(
+            m_impl->minWidth,
+            m_impl->minHeight,
+            actualDpi,
+            m_impl->highDpi,
+            m_impl->customTitleBar,
+            false,
+            style,
+            exStyle,
+            minOuterW,
+            minOuterH
+        );
+        RECT winRc{};
+        ::GetWindowRect(m_impl->hwnd, &winRc);
+        keel::i32 targetX = keel::as<keel::i32>(winRc.left);
+        keel::i32 targetY = keel::as<keel::i32>(winRc.top);
+        ClampWindowRectToMonitorWorkArea(
+            m_impl->hwnd,
+            minOuterW,
+            minOuterH,
+            targetX,
+            targetY,
+            targetOuterW,
+            targetOuterH
+        );
         (void)::SetWindowPos(
             m_impl->hwnd,
             nullptr,
-            0, 0, 0, 0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            targetX,
+            targetY,
+            targetOuterW,
+            targetOuterH,
+            SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
         );
     }
+
     ::DragAcceptFiles(m_impl->hwnd, TRUE);
     if (!desc.iconPixels.Empty()) {
         m_impl->ApplyIconPixels(desc.iconPixels);
@@ -1807,7 +1975,6 @@ bool Win32PlatformWindow::Create(
             }
         }
     }
-    m_impl->UpdateDpiMetrics(QueryWindowDpi(m_impl->hwnd));
 
     // Preload system cursor handles
     for (keel::usize i = 0u; i < kCursorTypeCount; ++i) {
@@ -1848,8 +2015,8 @@ bool Win32PlatformWindow::Create(
         m_impl->width = keel::max(1, keel::as<keel::i32>(clientRc.right - clientRc.left));
         m_impl->height = keel::max(1, keel::as<keel::i32>(clientRc.bottom - clientRc.top));
     } else {
-        m_impl->width = reqW;
-        m_impl->height = reqH;
+        m_impl->width = ScaleDpToPhys(reqDpW, actualDpi, m_impl->highDpi);
+        m_impl->height = ScaleDpToPhys(reqDpH, actualDpi, m_impl->highDpi);
     }
 
     m_impl->alive = true;
@@ -2080,6 +2247,14 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
     if (m_impl->customTitleBar == enabled) {
         return true;
     }
+
+    const bool isNormalPlacement = (::IsZoomed(m_impl->hwnd) == FALSE) && (::IsIconic(m_impl->hwnd) == FALSE);
+    RECT prevClientRc{};
+    POINT prevClientOrigin{0, 0};
+    const bool havePrevRects = isNormalPlacement &&
+        (::GetClientRect(m_impl->hwnd, &prevClientRc) != FALSE) &&
+        (::ClientToScreen(m_impl->hwnd, &prevClientOrigin) != FALSE);
+
     m_impl->customTitleBar = enabled;
     m_impl->trackingClientLeave = false;
     m_impl->trackingNcLeave = false;
@@ -2088,12 +2263,68 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
         const Win32DwmMargins margins{0, 0, 0, enabled ? 1 : 0};
         (void)m_impl->dwmExtendFrameIntoClientArea(m_impl->hwnd, &margins);
     }
-    (void)::SetWindowPos(
-        m_impl->hwnd,
-        nullptr,
-        0, 0, 0, 0,
-        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-    );
+
+    if (havePrevRects) {
+        const keel::i32 curClientW = keel::max(1, keel::as<keel::i32>(prevClientRc.right - prevClientRc.left));
+        const keel::i32 curClientH = keel::max(1, keel::as<keel::i32>(prevClientRc.bottom - prevClientRc.top));
+        const UINT dpi = QueryWindowDpi(m_impl->hwnd);
+        const DWORD style = keel::as<DWORD>(::GetWindowLongPtrW(m_impl->hwnd, GWL_STYLE));
+        const DWORD exStyle = keel::as<DWORD>(::GetWindowLongPtrW(m_impl->hwnd, GWL_EXSTYLE));
+
+        RECT outerRc{
+            prevClientOrigin.x,
+            prevClientOrigin.y,
+            prevClientOrigin.x + curClientW,
+            prevClientOrigin.y + curClientH
+        };
+        if (!enabled) {
+            AdjustOuterRectForDpi(outerRc, style, exStyle, dpi);
+        }
+        keel::i32 targetX = keel::as<keel::i32>(outerRc.left);
+        keel::i32 targetY = keel::as<keel::i32>(outerRc.top);
+        keel::i32 newOuterW = keel::max(1, keel::as<keel::i32>(outerRc.right - outerRc.left));
+        keel::i32 newOuterH = keel::max(1, keel::as<keel::i32>(outerRc.bottom - outerRc.top));
+
+        keel::i32 minOuterW = 0;
+        keel::i32 minOuterH = 0;
+        ClientDpToOuterSize(
+            m_impl->minWidth,
+            m_impl->minHeight,
+            dpi,
+            m_impl->highDpi,
+            enabled,
+            false,
+            style,
+            exStyle,
+            minOuterW,
+            minOuterH
+        );
+        ClampWindowRectToMonitorWorkArea(
+            m_impl->hwnd,
+            minOuterW,
+            minOuterH,
+            targetX,
+            targetY,
+            newOuterW,
+            newOuterH
+        );
+        (void)::SetWindowPos(
+            m_impl->hwnd,
+            nullptr,
+            targetX,
+            targetY,
+            newOuterW,
+            newOuterH,
+            SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
+        );
+    } else {
+        (void)::SetWindowPos(
+            m_impl->hwnd,
+            nullptr,
+            0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+        );
+    }
     RECT clientRc{};
     if (::GetClientRect(m_impl->hwnd, &clientRc)) {
         const keel::i32 nw = keel::max(1, keel::as<keel::i32>(clientRc.right - clientRc.left));

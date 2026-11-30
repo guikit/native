@@ -110,6 +110,33 @@ int main() {
             CHECK(nativeWin->MakeContextCurrent());
             CHECK(nativeWin->GetGlProcAddressFn() != nullptr);
 
+            // Verify HiDPI logical `dp` vs physical framebuffer contract & CSD client-size invariance
+            const keel::f32 liveDpi = nativeWin->GetDpiScale();
+            CHECK(liveDpi >= 0.5f);
+            CHECK(nativeWin->GetLogicalWidth() == 400);
+            CHECK(nativeWin->GetLogicalHeight() == 300);
+            CHECK(keel::abs(nativeWin->GetFramebufferWidth() - keel::round_i32(400.0f * liveDpi)) <= 1);
+            CHECK(keel::abs(nativeWin->GetFramebufferHeight() - keel::round_i32(300.0f * liveDpi)) <= 1);
+            if (nativeWin->SupportsCustomTitleBar()) {
+                const keel::i32 fbWBefore = nativeWin->GetFramebufferWidth();
+                const keel::i32 fbHBefore = nativeWin->GetFramebufferHeight();
+                for (keel::i32 cycle = 0; cycle < 3; ++cycle) {
+                    CHECK(nativeWin->SetCustomTitleBar(true));
+                    CHECK(nativeWin->IsCustomTitleBar());
+                    CHECK(nativeWin->GetLogicalWidth() == 400);
+                    CHECK(nativeWin->GetLogicalHeight() == 300);
+                    CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
+                    CHECK(nativeWin->GetFramebufferHeight() == fbHBefore);
+
+                    CHECK(nativeWin->SetCustomTitleBar(false));
+                    CHECK(!nativeWin->IsCustomTitleBar());
+                    CHECK(nativeWin->GetLogicalWidth() == 400);
+                    CHECK(nativeWin->GetLogicalHeight() == 300);
+                    CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
+                    CHECK(nativeWin->GetFramebufferHeight() == fbHBefore);
+                }
+            }
+
             GlEs3Canvas glCanvas(nativeWin->GetGlProcAddressFn(), true);
             CHECK(glCanvas.IsInitialized());
             CHECK(!glCanvas.GetGlVersionString().empty());
@@ -357,6 +384,48 @@ void main() {
             }
             glCanvas.TrimCaches();
             nativeWin->Destroy();
+
+            // Verify oversized logical window clamping to monitor work area & highDpi=false contract
+            if (auto clampWin = CreateNativePlatformWindow(NativePlatform::Auto)) {
+                Context clampUi;
+                PlatformWindowDesc hugeDesc{};
+                hugeDesc.title = "GuiKit Native WorkArea Clamp Test";
+                hugeDesc.width = 16000;
+                hugeDesc.height = 12000;
+                hugeDesc.minWidth = 360;
+                hugeDesc.minHeight = 240;
+                hugeDesc.graphicsApi = GraphicsApi::None;
+                if (clampWin->Create(hugeDesc, clampUi, {})) {
+                    const keel::f32 dpi = clampWin->GetDpiScale();
+                    CHECK(clampWin->GetLogicalWidth() >= 360);
+                    CHECK(clampWin->GetLogicalHeight() >= 240);
+                    CHECK(clampWin->GetLogicalWidth() < 16000);
+                    CHECK(clampWin->GetLogicalHeight() < 12000);
+                    CHECK(keel::abs(
+                        clampWin->GetLogicalWidth() -
+                        keel::round_i32(keel::as<keel::f32>(clampWin->GetFramebufferWidth()) / dpi)
+                    ) <= 1);
+                    clampWin->Destroy();
+                }
+
+                PlatformWindowDesc lowDpiDesc{};
+                lowDpiDesc.title = "GuiKit Native LowDPI Test";
+                lowDpiDesc.width = 420;
+                lowDpiDesc.height = 280;
+                lowDpiDesc.minWidth = 320;
+                lowDpiDesc.minHeight = 200;
+                lowDpiDesc.highDpi = false;
+                lowDpiDesc.customTitleBar = true;
+                lowDpiDesc.graphicsApi = GraphicsApi::None;
+                if (clampWin->Create(lowDpiDesc, clampUi, {})) {
+                    CHECK(keel::abs(clampWin->GetDpiScale() - 1.0f) < 0.01f);
+                    CHECK(clampWin->GetFramebufferWidth() == 420);
+                    CHECK(clampWin->GetFramebufferHeight() == 280);
+                    CHECK(clampWin->GetLogicalWidth() == 420);
+                    CHECK(clampWin->GetLogicalHeight() == 280);
+                    clampWin->Destroy();
+                }
+            }
         } else {
             keel::println("  -> Native display unreachable in current environment; skipping live GL test.");
         }
