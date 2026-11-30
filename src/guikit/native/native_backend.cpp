@@ -147,6 +147,7 @@ keel::UniquePtr<IPlatformWindow> CreateNativePlatformWindow(NativePlatform platf
             return keel::make_unique<Win32PlatformWindow>();
         }
 #endif
+#if (defined(GUIKIT_NATIVE_HAS_X11) && GUIKIT_NATIVE_HAS_X11) || (defined(GUIKIT_NATIVE_HAS_WAYLAND) && GUIKIT_NATIVE_HAS_WAYLAND)
         if (const auto forced = keel::env_get("GUIKIT_NATIVE_PLATFORM"); forced.has_value()) {
             const keel::StringRef pref = forced->as_ref();
 #if defined(GUIKIT_NATIVE_HAS_X11) && GUIKIT_NATIVE_HAS_X11
@@ -164,6 +165,7 @@ keel::UniquePtr<IPlatformWindow> CreateNativePlatformWindow(NativePlatform platf
             }
 #endif
         }
+#endif
 #if defined(GUIKIT_NATIVE_HAS_WAYLAND) && GUIKIT_NATIVE_HAS_WAYLAND
         if (WaylandPlatformWindow::IsRuntimeAvailable()) {
             return keel::make_unique<WaylandPlatformWindow>();

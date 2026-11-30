@@ -215,6 +215,14 @@ EM_JS(void, guikit_js_open_url, (const char* ptr, keel::i32 len), {
     window.open(target, '_blank', 'noopener');
 });
 
+EM_JS(void, guikit_js_alert, (const char* ptr, keel::i32 len), {
+    window.alert(new TextDecoder().decode(HEAPU8.subarray(ptr, ptr + len)));
+});
+
+EM_JS(keel::i32, guikit_js_confirm, (const char* ptr, keel::i32 len), {
+    return window.confirm(new TextDecoder().decode(HEAPU8.subarray(ptr, ptr + len))) ? 1 : 0;
+});
+
 EM_JS(void, guikit_js_install_paste_listener, (), {
     if (!window.__guikitPasteInstalled) {
         window.__guikitPasteInstalled = true;
@@ -810,12 +818,13 @@ FileDialogResult EmscriptenPlatformWindow::ShowFileDialog(const FileDialogOption
 }
 
 MessageBoxChoice EmscriptenPlatformWindow::ShowMessageBox(const MessageBoxOptions& opts) {
-    const keel::String msg = keel::String::from(opts.message);
+    const char* ptr = opts.message.data() ? opts.message.data() : "";
+    const keel::i32 len = keel::as<keel::i32>(opts.message.size());
     if (opts.buttons == MessageBoxButtons::Ok) {
-        EM_ASM({ window.alert(UTF8ToString($0)); }, msg.c_str());
+        guikit_js_alert(ptr, len);
         return MessageBoxChoice::Ok;
     }
-    const keel::i32 ok = EM_ASM_INT({ return window.confirm(UTF8ToString($0)) ? 1 : 0; }, msg.c_str());
+    const keel::i32 ok = guikit_js_confirm(ptr, len);
     if (ok != 0) {
         return (opts.buttons == MessageBoxButtons::YesNo || opts.buttons == MessageBoxButtons::YesNoCancel)
             ? MessageBoxChoice::Yes

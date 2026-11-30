@@ -32,19 +32,25 @@ else()
     endif()
 endif()
 
-add_library(guikit_native STATIC
+set(GUIKIT_NATIVE_SOURCES
     src/guikit/native/emscripten_platform_window.cpp
     src/guikit/native/gl_es3_canvas.cpp
-    src/guikit/native/linux/linux_desktop_services.cpp
-    src/guikit/native/linux/linux_egl_context.cpp
-    src/guikit/native/linux/wayland_clipboard.cpp
-    src/guikit/native/linux/wayland_input.cpp
-    src/guikit/native/linux/wayland_resize_borders.cpp
     src/guikit/native/wayland_platform_window.cpp
     src/guikit/native/win32_platform_window.cpp
     src/guikit/native/x11_platform_window.cpp
     src/guikit/native/native_backend.cpp
 )
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID AND NOT EMSCRIPTEN)
+    list(APPEND GUIKIT_NATIVE_SOURCES
+        src/guikit/native/linux/linux_desktop_services.cpp
+        src/guikit/native/linux/linux_egl_context.cpp
+        src/guikit/native/linux/wayland_clipboard.cpp
+        src/guikit/native/linux/wayland_input.cpp
+        src/guikit/native/linux/wayland_resize_borders.cpp
+    )
+endif()
+
+add_library(guikit_native STATIC ${GUIKIT_NATIVE_SOURCES})
 add_library(guikit::native ALIAS guikit_native)
 set_target_properties(guikit_native PROPERTIES EXPORT_NAME native)
 

@@ -8,15 +8,15 @@
 #include "keel/memory.h"
 #include "keel/string.h"
 #include "keel/time.h"
+
+#if defined(__linux__) && !defined(__ANDROID__)
+#define GUIKIT_NATIVE_COMPILE_WAYLAND 1
 #include "linux/linux_desktop_services.hpp"
 #include "linux/linux_egl_context.hpp"
 #include "linux/wayland_clipboard.hpp"
 #include "linux/wayland_input.hpp"
 #include "linux/wayland_protocols.hpp"
 #include "linux/wayland_resize_borders.hpp"
-
-#if defined(__linux__) && !defined(__ANDROID__)
-#define GUIKIT_NATIVE_COMPILE_WAYLAND 1
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>

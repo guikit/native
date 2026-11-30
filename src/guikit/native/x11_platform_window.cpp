@@ -10,12 +10,12 @@
 #include "keel/math.h"
 #include "keel/string.h"
 #include "keel/time.h"
-#include "linux/linux_desktop_services.hpp"
-#include "linux/linux_egl_context.hpp"
-#include "linux/linux_keymap.hpp"
 
 #if defined(__linux__) && !defined(__ANDROID__) && __has_include(<X11/Xlib.h>)
 #define GUIKIT_NATIVE_COMPILE_X11 1
+#include "linux/linux_desktop_services.hpp"
+#include "linux/linux_egl_context.hpp"
+#include "linux/linux_keymap.hpp"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
