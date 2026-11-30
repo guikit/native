@@ -511,6 +511,9 @@ void WaylandInput::OnPointerLeave(void* data, wl_pointer*, keel::u32 serial, wl_
         self->m_pendingWheelY = 0.0f;
         self->m_hasDiscreteWheelX = false;
         self->m_hasDiscreteWheelY = false;
+        if (self->m_host.ui) {
+            self->m_host.ui->OnMouseMove({-10000.0f, -10000.0f});
+        }
     } else if (surf && surf == self->m_pointerBorderSurface) {
         self->m_pointerBorderSurface = nullptr;
         self->m_resizeCursorOverride = false;
@@ -535,8 +538,12 @@ void WaylandInput::OnPointerMotion(void* data, wl_pointer*, keel::u32, WlFixed s
     self->UpdateMainSurfaceResizeCursor(/*forceApply=*/false);
 
     if (self->m_host.ui) {
-        const keel::f32 dpi = (self->m_host.dpiScale && *self->m_host.dpiScale > 0.1f) ? *self->m_host.dpiScale : 1.0f;
-        self->m_host.ui->OnMouseMove({self->m_pointerLogicalPos.x * dpi, self->m_pointerLogicalPos.y * dpi});
+        if (self->m_resizeCursorOverride && !self->m_host.ui->IsMouseDown()) {
+            self->m_host.ui->OnMouseMove({-10000.0f, -10000.0f});
+        } else {
+            const keel::f32 dpi = (self->m_host.dpiScale && *self->m_host.dpiScale > 0.1f) ? *self->m_host.dpiScale : 1.0f;
+            self->m_host.ui->OnMouseMove({self->m_pointerLogicalPos.x * dpi, self->m_pointerLogicalPos.y * dpi});
+        }
     }
 }
 
@@ -555,6 +562,9 @@ void WaylandInput::OnPointerButton(void* data, wl_pointer*, keel::u32 serial, ke
                 keel::u32 shape = 0u;
                 CursorType fallbackCur = CursorType::Default;
                 if (MapHitRegionToResizeEdge(borderReg, edge, shape, fallbackCur)) {
+                    if (self->m_host.ui) {
+                        self->m_host.ui->OnMouseMove({-10000.0f, -10000.0f});
+                    }
                     self->m_host.startResize(self->m_host.userData, serial, edge);
                 }
             }
@@ -573,6 +583,9 @@ void WaylandInput::OnPointerButton(void* data, wl_pointer*, keel::u32 serial, ke
         keel::u32 shape = 0u;
         CursorType fallbackCur = CursorType::Default;
         if (MapHitRegionToResizeEdge(reg, edge, shape, fallbackCur)) {
+            if (self->m_host.ui) {
+                self->m_host.ui->OnMouseMove({-10000.0f, -10000.0f});
+            }
             self->m_host.startResize(self->m_host.userData, serial, edge);
             return;
         }

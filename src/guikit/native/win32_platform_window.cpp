@@ -597,6 +597,7 @@ struct Win32PlatformWindow::Impl {
     bool vsync{true};
     bool resizable{true};
     bool customTitleBar{false};
+    bool trackingClientLeave{false};
     bool trackingNcLeave{false};
     bool fullscreen{false};
     bool maximized{false};
@@ -681,6 +682,8 @@ struct Win32PlatformWindow::Impl {
         callbacks = {};
         capturedButtons = 0u;
         pendingHighSurrogate = 0u;
+        trackingClientLeave = false;
+        trackingNcLeave = false;
         inSizeMove = false;
         liveResizeFrame = false;
         liveResizeDirty = false;
@@ -1234,10 +1237,17 @@ struct Win32PlatformWindow::Impl {
 
             case WM_ENTERSIZEMOVE: {
                 inSizeMove = true;
+                trackingClientLeave = false;
+                trackingNcLeave = false;
                 liveResizeDirty = false;
                 liveResizeRenderPosted = false;
                 liveResizePacingValid = false;
                 liveResizeDwmSync = !fullscreen && IsDwmCompositionActive();
+                // Windows stops delivering WM_MOUSEMOVE during the modal SC_SIZE/SC_MOVE loop;
+                // park the UI cursor off-screen so expanding layouts never trigger phantom hover.
+                if (ui) {
+                    ui->OnMouseMove({-10000.0f, -10000.0f});
+                }
                 UpdateLiveResizePacing(hWnd, /*startTimer=*/true);
                 return 0;
             }
@@ -1377,19 +1387,19 @@ struct Win32PlatformWindow::Impl {
                 return 0;
 
             case WM_NCMOUSEMOVE: {
-                if (customTitleBar && ui) {
-                    POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-                    ::ScreenToClient(hWnd, &pt);
-                    // Update mouse position so client widgets in HeaderBar clear hover cleanly when entering Caption/resize edges
-                    ui->OnMouseMove({keel::as<keel::f32>(pt.x), keel::as<keel::f32>(pt.y)});
-                    if (!trackingNcLeave) {
-                        TRACKMOUSEEVENT tme{};
-                        tme.cbSize = sizeof(tme);
-                        tme.dwFlags = TME_LEAVE | TME_NONCLIENT;
-                        tme.hwndTrack = hWnd;
-                        if (::TrackMouseEvent(&tme)) {
-                            trackingNcLeave = true;
-                        }
+                trackingClientLeave = false;
+                if (ui && capturedButtons == 0u) {
+                    // Non-client zones (HTCAPTION, OS resize borders/corners) are owned by Win32;
+                    // park the UI cursor off-screen so client widgets/edges clear hover cleanly.
+                    ui->OnMouseMove({-10000.0f, -10000.0f});
+                }
+                if (customTitleBar && ui && !trackingNcLeave) {
+                    TRACKMOUSEEVENT tme{};
+                    tme.cbSize = sizeof(tme);
+                    tme.dwFlags = TME_LEAVE | TME_NONCLIENT;
+                    tme.hwndTrack = hWnd;
+                    if (::TrackMouseEvent(&tme)) {
+                        trackingNcLeave = true;
                     }
                 }
                 break;
@@ -1397,7 +1407,7 @@ struct Win32PlatformWindow::Impl {
 
             case WM_NCMOUSELEAVE: {
                 trackingNcLeave = false;
-                if (customTitleBar && ui) {
+                if (customTitleBar && ui && capturedButtons == 0u) {
                     POINT screenPt{};
                     if (::GetCursorPos(&screenPt)) {
                         RECT clientRc{};
@@ -1413,8 +1423,24 @@ struct Win32PlatformWindow::Impl {
                 break;
             }
 
+            case WM_MOUSELEAVE:
+                trackingClientLeave = false;
+                if (ui && capturedButtons == 0u) {
+                    ui->OnMouseMove({-10000.0f, -10000.0f});
+                }
+                return 0;
+
             case WM_MOUSEMOVE:
                 if (ui) {
+                    if (!trackingClientLeave) {
+                        TRACKMOUSEEVENT tme{};
+                        tme.cbSize = sizeof(tme);
+                        tme.dwFlags = TME_LEAVE;
+                        tme.hwndTrack = hWnd;
+                        if (::TrackMouseEvent(&tme)) {
+                            trackingClientLeave = true;
+                        }
+                    }
                     ui->SetKeyModifiers(QueryWin32Modifiers());
                     ui->OnMouseMove({keel::as<keel::f32>(GET_X_LPARAM(lParam)), keel::as<keel::f32>(GET_Y_LPARAM(lParam))});
                 }
@@ -2055,6 +2081,7 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
         return true;
     }
     m_impl->customTitleBar = enabled;
+    m_impl->trackingClientLeave = false;
     m_impl->trackingNcLeave = false;
     m_impl->EnsureDwmLoaded();
     if (m_impl->dwmExtendFrameIntoClientArea) {

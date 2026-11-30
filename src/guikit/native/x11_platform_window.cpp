@@ -1036,9 +1036,24 @@ struct X11PlatformWindow::Impl {
                         ApplyRawCursor(activeCursor);
                     }
                 }
-                ui.OnMouseMove(physPos);
+                if (resizeCursorOverride &&
+                    (ev.xmotion.state & (Button1Mask | Button2Mask | Button3Mask)) == 0u) {
+                    ui.OnMouseMove({-10000.0f, -10000.0f});
+                } else {
+                    ui.OnMouseMove(physPos);
+                }
                 break;
             }
+
+            case LeaveNotify:
+                if (resizeCursorOverride) {
+                    resizeCursorOverride = false;
+                    ApplyRawCursor(activeCursor);
+                }
+                if ((ev.xcrossing.state & (Button1Mask | Button2Mask | Button3Mask)) == 0u) {
+                    ui.OnMouseMove({-10000.0f, -10000.0f});
+                }
+                break;
 
             case ButtonPress: {
                 ui.SetKeyModifiers(ExtractX11Modifiers(ev.xbutton.state));
@@ -1049,6 +1064,7 @@ struct X11PlatformWindow::Impl {
                     CursorType resizeCur = CursorType::Default;
                     X11Long dir = -1;
                     if (MapResizeRegionToX11(reg, resizeCur, dir)) {
+                        ui.OnMouseMove({-10000.0f, -10000.0f});
                         StartMoveResizeAction(dir);
                         break;
                     }
@@ -1206,7 +1222,7 @@ bool X11PlatformWindow::Create(
         ExposureMask | StructureNotifyMask | PropertyChangeMask |
         KeyPressMask | KeyReleaseMask |
         ButtonPressMask | ButtonReleaseMask |
-        PointerMotionMask | FocusChangeMask;
+        PointerMotionMask | LeaveWindowMask | FocusChangeMask;
 
     // 2. Create X11 window with matching EGL visual, background_pixmap = None, and NorthWestGravity
     //    (prevents X11 / XWayland from clearing the window to black on every resize step).
