@@ -40,6 +40,8 @@ struct OutputInfo {
     keel::i32 scale{1};
     keel::i32 physicalWidthMm{0};
     keel::i32 modeWidthPx{0};
+    keel::i32 modeHeightPx{0};
+    keel::i32 transform{0};
     bool surfaceEntered{false};
 };
 
@@ -102,6 +104,8 @@ struct WaylandPlatformWindow::Impl {
     keel::u32 pendingConfigureSerial{0u};
     keel::i32 pendingLogicalW{0};
     keel::i32 pendingLogicalH{0};
+    keel::i32 configureBoundsW{0};
+    keel::i32 configureBoundsH{0};
     bool pendingMaximized{false};
     bool pendingFullscreen{false};
     bool pendingResizing{false};
@@ -111,6 +115,7 @@ struct WaylandPlatformWindow::Impl {
     // Window state
     bool vsync{true};
     bool customTitleBar{false};
+    bool requestedDecoCsd{false};
     bool compositorSupportsSsd{false};
     bool maximized{false};
     bool fullscreen{false};
@@ -390,14 +395,53 @@ struct WaylandPlatformWindow::Impl {
         wl.MarshalDestroy(reg, kWlRegionDestroy);
     }
 
+    void QueryWorkAreaLogicalBounds(keel::i32& outMaxDpW, keel::i32& outMaxDpH) const noexcept {
+        outMaxDpW = 0;
+        outMaxDpH = 0;
+        if (configureBoundsW >= 128 && configureBoundsH >= 128) {
+            outMaxDpW = configureBoundsW;
+            outMaxDpH = configureBoundsH;
+            return;
+        }
+        auto extractOutputDp = [this](const OutputInfo& o, keel::i32& dpW, keel::i32& dpH) noexcept -> bool {
+            if (o.modeWidthPx < 128 || o.modeHeightPx < 128) {
+                return false;
+            }
+            const bool rotated90 = (o.transform & 1) != 0;
+            const keel::i32 physW = rotated90 ? o.modeHeightPx : o.modeWidthPx;
+            const keel::i32 physH = rotated90 ? o.modeWidthPx : o.modeHeightPx;
+            if (highDpi && fractionalScale120 > 0u && viewport != nullptr) {
+                const keel::f32 fracDpi = keel::clamp(keel::as<keel::f32>(fractionalScale120) / 120.0f, 0.5f, 4.0f);
+                dpW = keel::max(128, keel::round_i32(keel::as<keel::f32>(physW) / fracDpi));
+                dpH = keel::max(128, keel::round_i32(keel::as<keel::f32>(physH) / fracDpi));
+            } else {
+                const keel::i32 s = keel::max(1, o.scale);
+                dpW = keel::max(128, physW / s);
+                dpH = keel::max(128, physH / s);
+            }
+            return true;
+        };
+        for (const OutputInfo& o : outputs) {
+            if (o.surfaceEntered && extractOutputDp(o, outMaxDpW, outMaxDpH)) {
+                return;
+            }
+        }
+        for (const OutputInfo& o : outputs) {
+            if (extractOutputDp(o, outMaxDpW, outMaxDpH)) {
+                return;
+            }
+        }
+    }
+
     /// Atomically applies pending xdg_surface.configure + fractional/integer scale before rendering the frame.
     /// Does NOT call wl_surface_commit: eglSwapBuffers() commits the new buffer + ack_configure + viewport together!
     void ApplyPendingSurfaceState(Context* ui, bool duringInit) noexcept {
         const bool hadConfigure = hasPendingConfigure;
         const keel::u32 ackSerial = pendingConfigureSerial;
+        const bool compositorChoseSize = hadConfigure && (pendingLogicalW > 0 && pendingLogicalH > 0);
 
         if (hadConfigure) {
-            if (pendingLogicalW > 0 && pendingLogicalH > 0) {
+            if (compositorChoseSize) {
                 logicalWidth = keel::max(pendingLogicalW, 64);
                 logicalHeight = keel::max(pendingLogicalH, 64);
             }
@@ -414,6 +458,38 @@ struct WaylandPlatformWindow::Impl {
             if (stateChanged && ui) {
                 ui->InvalidateAll();
                 ui->RequestRepaint(2);
+            }
+        }
+
+        // On initial client-chosen geometry (xdg_toplevel.configure 0x0), clamp oversized dimensions
+        // to the compositor's xdg_toplevel.configure_bounds (or wl_output logical bounds fallback).
+        if (duringInit && !fullscreen && !maximized && !compositorChoseSize) {
+            keel::i32 workDpW = 0;
+            keel::i32 workDpH = 0;
+            QueryWorkAreaLogicalBounds(workDpW, workDpH);
+            const keel::i32 prevMinW = minWidth;
+            const keel::i32 prevMinH = minHeight;
+            if (workDpW >= 128) {
+                minWidth = keel::min(minWidth, workDpW);
+                logicalWidth = keel::clamp(logicalWidth, minWidth, workDpW);
+            }
+            if (workDpH >= 128) {
+                minHeight = keel::min(minHeight, workDpH);
+                logicalHeight = keel::clamp(logicalHeight, minHeight, workDpH);
+            }
+            if (xdgToplevel) {
+                if (minWidth != prevMinW || minHeight != prevMinH) {
+                    wl_argument minArgs[2]{};
+                    minArgs[0].i = minWidth;
+                    minArgs[1].i = minHeight;
+                    wl.MarshalVoid(xdgToplevel, kXdgToplevelSetMinSize, minArgs);
+                }
+                if (!resizable) {
+                    wl_argument maxArgs[2]{};
+                    maxArgs[0].i = logicalWidth;
+                    maxArgs[1].i = logicalHeight;
+                    wl.MarshalVoid(xdgToplevel, kXdgToplevelSetMaxSize, maxArgs);
+                }
             }
         }
 
@@ -615,24 +691,26 @@ struct WaylandPlatformWindow::Impl {
         keel::i32,
         const char*,
         const char*,
-        keel::i32
+        keel::i32 transform
     ) {
         auto* self = static_cast<Impl*>(data);
         if (!self) return;
         for (OutputInfo& o : self->outputs) {
             if (o.proxy == output) {
                 o.physicalWidthMm = physicalWidth;
+                o.transform = transform;
                 break;
             }
         }
     }
 
-    static void OnOutputMode(void* data, wl_output* output, keel::u32 flags, keel::i32 width, keel::i32, keel::i32) {
+    static void OnOutputMode(void* data, wl_output* output, keel::u32 flags, keel::i32 width, keel::i32 height, keel::i32) {
         auto* self = static_cast<Impl*>(data);
         if (!self || (flags & kWlOutputModeCurrent) == 0u) return;
         for (OutputInfo& o : self->outputs) {
             if (o.proxy == output) {
                 o.modeWidthPx = width;
+                o.modeHeightPx = height;
                 break;
             }
         }
@@ -717,13 +795,23 @@ struct WaylandPlatformWindow::Impl {
         }
     }
 
-    static void OnXdgToplevelConfigureBounds(void*, xdg_toplevel*, keel::i32, keel::i32) {}
+    static void OnXdgToplevelConfigureBounds(void* data, xdg_toplevel*, keel::i32 w, keel::i32 h) {
+        auto* self = static_cast<Impl*>(data);
+        if (!self) return;
+        self->configureBoundsW = (w > 0) ? w : 0;
+        self->configureBoundsH = (h > 0) ? h : 0;
+    }
     static void OnXdgToplevelWmCapabilities(void*, xdg_toplevel*, wl_array*) {}
 
     static void OnDecoConfigure(void* data, zxdg_toplevel_decoration_v1*, keel::u32 mode) {
         auto* self = static_cast<Impl*>(data);
         if (!self) return;
-        self->compositorSupportsSsd = true;
+        if (mode == kZxdgDecoModeServerSide) {
+            self->compositorSupportsSsd = true;
+        } else if (!self->requestedDecoCsd) {
+            // We requested server-side decorations, yet the compositor forced client-side decorations
+            self->compositorSupportsSsd = false;
+        }
         if (!self->borderless && !self->fullscreen) {
             const bool wantCsd = (mode == kZxdgDecoModeClientSide);
             if (self->customTitleBar != wantCsd) {
@@ -990,8 +1078,9 @@ bool WaylandPlatformWindow::Create(
         if (m_impl->toplevelDeco) {
             m_impl->compositorSupportsSsd = true;
             m_impl->wl.AddListener(m_impl->toplevelDeco, &Impl::kDecoListener, m_impl.get());
+            m_impl->requestedDecoCsd = (m_impl->customTitleBar || m_impl->borderless);
             wl_argument mArg[1]{};
-            mArg[0].u = (m_impl->customTitleBar || m_impl->borderless)
+            mArg[0].u = m_impl->requestedDecoCsd
                 ? kZxdgDecoModeClientSide
                 : kZxdgDecoModeServerSide;
             m_impl->wl.MarshalVoid(m_impl->toplevelDeco, kZxdgToplevelDecoSetMode, mArg);
@@ -1384,6 +1473,10 @@ bool WaylandPlatformWindow::SupportsCustomTitleBar() const noexcept {
     return true;
 }
 
+bool WaylandPlatformWindow::SupportsServerTitleBar() const noexcept {
+    return m_impl ? m_impl->compositorSupportsSsd : false;
+}
+
 bool WaylandPlatformWindow::IsCustomTitleBar() const noexcept {
     return m_impl ? m_impl->customTitleBar : false;
 }
@@ -1400,6 +1493,7 @@ bool WaylandPlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
     m_impl->customTitleBar = enabled;
     m_impl->SyncResizeBorders();
     if (m_impl->toplevelDeco) {
+        m_impl->requestedDecoCsd = enabled;
         wl_argument arg[1]{};
         arg[0].u = enabled ? kZxdgDecoModeClientSide : kZxdgDecoModeServerSide;
         m_impl->wl.MarshalVoid(m_impl->toplevelDeco, kZxdgToplevelDecoSetMode, arg);
@@ -1506,6 +1600,7 @@ void WaylandPlatformWindow::RequestClose() noexcept {}
 bool WaylandPlatformWindow::IsMaximized() const noexcept { return false; }
 bool WaylandPlatformWindow::IsFocused() const noexcept { return true; }
 bool WaylandPlatformWindow::SupportsCustomTitleBar() const noexcept { return false; }
+bool WaylandPlatformWindow::SupportsServerTitleBar() const noexcept { return false; }
 bool WaylandPlatformWindow::IsCustomTitleBar() const noexcept { return false; }
 bool WaylandPlatformWindow::SetCustomTitleBar(bool) noexcept { return false; }
 void WaylandPlatformWindow::StartSystemMove() noexcept {}

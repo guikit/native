@@ -60,6 +60,7 @@ public:
     [[nodiscard]] bool IsMaximized() const noexcept override;
     [[nodiscard]] bool IsFocused() const noexcept override;
     [[nodiscard]] bool SupportsCustomTitleBar() const noexcept override;
+    [[nodiscard]] bool SupportsServerTitleBar() const noexcept override;
     [[nodiscard]] bool IsCustomTitleBar() const noexcept override;
     bool SetCustomTitleBar(bool enabled) noexcept override;
     void StartSystemMove() noexcept override;

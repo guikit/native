@@ -120,16 +120,30 @@ int main() {
             if (nativeWin->SupportsCustomTitleBar()) {
                 const keel::i32 fbWBefore = nativeWin->GetFramebufferWidth();
                 const keel::i32 fbHBefore = nativeWin->GetFramebufferHeight();
-                for (keel::i32 cycle = 0; cycle < 3; ++cycle) {
+                if (nativeWin->SupportsServerTitleBar()) {
+                    for (keel::i32 cycle = 0; cycle < 3; ++cycle) {
+                        CHECK(nativeWin->SetCustomTitleBar(true));
+                        CHECK(nativeWin->IsCustomTitleBar());
+                        CHECK(nativeWin->GetLogicalWidth() == 400);
+                        CHECK(nativeWin->GetLogicalHeight() == 300);
+                        CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
+                        CHECK(nativeWin->GetFramebufferHeight() == fbHBefore);
+
+                        CHECK(nativeWin->SetCustomTitleBar(false));
+                        CHECK(!nativeWin->IsCustomTitleBar());
+                        CHECK(nativeWin->GetLogicalWidth() == 400);
+                        CHECK(nativeWin->GetLogicalHeight() == 300);
+                        CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
+                        CHECK(nativeWin->GetFramebufferHeight() == fbHBefore);
+                    }
+                } else {
+                    // CSD-only Wayland compositor (e.g. GNOME Mutter without zxdg_decoration_manager_v1):
+                    // CSD is mandatory; SetCustomTitleBar(false) must cleanly refuse without mutating geometry.
+                    CHECK(nativeWin->IsCustomTitleBar());
                     CHECK(nativeWin->SetCustomTitleBar(true));
                     CHECK(nativeWin->IsCustomTitleBar());
-                    CHECK(nativeWin->GetLogicalWidth() == 400);
-                    CHECK(nativeWin->GetLogicalHeight() == 300);
-                    CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
-                    CHECK(nativeWin->GetFramebufferHeight() == fbHBefore);
-
-                    CHECK(nativeWin->SetCustomTitleBar(false));
-                    CHECK(!nativeWin->IsCustomTitleBar());
+                    CHECK(!nativeWin->SetCustomTitleBar(false));
+                    CHECK(nativeWin->IsCustomTitleBar());
                     CHECK(nativeWin->GetLogicalWidth() == 400);
                     CHECK(nativeWin->GetLogicalHeight() == 300);
                     CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
