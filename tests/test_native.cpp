@@ -4,6 +4,16 @@
 #include "keel/keel.h"
 #include "keel/math.h"
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 static keel::i32 g_failures = 0;
 
 #define CHECK(cond)                                                                  \
@@ -36,6 +46,18 @@ int main() {
     CHECK(IsPlatformCompiled(NativePlatform::Wayland));
     CHECK(CreateX11PlatformWindow() != nullptr);
     CHECK(CreateWaylandPlatformWindow() != nullptr);
+#endif
+#if defined(_WIN32)
+    {
+        const HMODULE exeMod = ::GetModuleHandleW(nullptr);
+        CHECK(exeMod != nullptr);
+        const auto* nvOpt = reinterpret_cast<const keel::u32*>(::GetProcAddress(exeMod, "NvOptimusEnablement"));
+        const auto* amdOpt = reinterpret_cast<const keel::i32*>(
+            ::GetProcAddress(exeMod, "AmdPowerXpressRequestHighPerformance")
+        );
+        CHECK(nvOpt != nullptr && *nvOpt == 0u);
+        CHECK(amdOpt != nullptr && *amdOpt == 0);
+    }
 #endif
 
     // 2. GlEs3Canvas handles null procLoader gracefully without crashing

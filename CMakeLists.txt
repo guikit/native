@@ -9,6 +9,7 @@ endif()
 option(GUIKIT_NATIVE_BUILD_EXAMPLES "Build GuiKit Native minimal example application" ${PROJECT_IS_TOP_LEVEL})
 option(GUIKIT_NATIVE_BUILD_TESTS "Build GuiKit Native unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(GUIKIT_NATIVE_INSTALL "Enable CMake install targets for guikit_native" ${PROJECT_IS_TOP_LEVEL})
+option(GUIKIT_NATIVE_PREFER_COMPOSITOR_GPU "Keep OpenGL UI context on the DWM compositor GPU on Windows hybrid laptops" ON)
 
 if (GUIKIT_NATIVE_BUILD_TESTS)
     enable_testing()
@@ -40,6 +41,12 @@ set(GUIKIT_NATIVE_SOURCES
     src/guikit/native/x11_platform_window.cpp
     src/guikit/native/native_backend.cpp
 )
+if (WIN32 AND GUIKIT_NATIVE_PREFER_COMPOSITOR_GPU)
+    list(APPEND GUIKIT_NATIVE_SOURCES
+        src/guikit/native/win32_gpu_hint_nv.cpp
+        src/guikit/native/win32_gpu_hint_amd.cpp
+    )
+endif()
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID AND NOT EMSCRIPTEN)
     list(APPEND GUIKIT_NATIVE_SOURCES
         src/guikit/native/linux/linux_desktop_services.cpp
@@ -65,6 +72,19 @@ if (EMSCRIPTEN)
 elseif (WIN32)
     target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_WIN32=1)
     target_link_libraries(guikit_native PRIVATE user32 gdi32 opengl32 shell32 ole32)
+    if (GUIKIT_NATIVE_PREFER_COMPOSITOR_GPU)
+        if (MSVC)
+            target_link_options(guikit_native INTERFACE
+                "/EXPORT:NvOptimusEnablement,DATA"
+                "/EXPORT:AmdPowerXpressRequestHighPerformance,DATA"
+            )
+        elseif (MINGW)
+            target_link_options(guikit_native INTERFACE
+                "LINKER:-u,NvOptimusEnablement"
+                "LINKER:-u,AmdPowerXpressRequestHighPerformance"
+            )
+        endif()
+    endif()
 elseif (UNIX AND NOT APPLE AND NOT ANDROID)
     target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_X11=1 GUIKIT_NATIVE_HAS_WAYLAND=1)
 endif()

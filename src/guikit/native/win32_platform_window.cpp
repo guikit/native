@@ -79,6 +79,7 @@ static constexpr keel::i32 kWglContextCoreProfileBitArb = 0x00000001;
 using PfnWglChoosePixelFormatArb = BOOL(WINAPI*)(HDC, const int*, const FLOAT*, UINT, int*, UINT*); // keel-lint: ignore
 using PfnWglCreateContextAttribsArb = HGLRC(WINAPI*)(HDC, HGLRC, const int*); // keel-lint: ignore
 using PfnWglSwapIntervalExt = BOOL(WINAPI*)(int); // keel-lint: ignore
+using PfnGlFinish = void(APIENTRY*)();
 
 using PfnSetProcessDpiAwarenessContext = BOOL(WINAPI*)(HANDLE);
 using PfnSetProcessDpiAwareness = HRESULT(WINAPI*)(keel::i32);
@@ -654,6 +655,7 @@ struct Win32PlatformWindow::Impl {
     PfnWglChoosePixelFormatArb wglChoosePixelFormatArb{nullptr};
     PfnWglCreateContextAttribsArb wglCreateContextAttribsArb{nullptr};
     PfnWglSwapIntervalExt wglSwapIntervalExt{nullptr};
+    PfnGlFinish glFinishFn{nullptr};
 
     bool dwmProbed{false};
     keel::Optional<keel::DynLib> dwmLib;
@@ -1180,6 +1182,7 @@ struct Win32PlatformWindow::Impl {
             return false;
         }
 
+        glFinishFn = CastWin32Proc<PfnGlFinish>(WglProcLoaderThunk("glFinish"));
         ApplySwapInterval();
         return true;
     }
@@ -2093,6 +2096,9 @@ bool Win32PlatformWindow::MakeContextCurrent() noexcept {
 
 void Win32PlatformWindow::SwapBuffers() noexcept {
     if (m_impl && m_impl->hdc) {
+        if (m_impl->liveResizeFrame && m_impl->glFinishFn) {
+            m_impl->glFinishFn();
+        }
         (void)::SwapBuffers(m_impl->hdc);
     }
 }
