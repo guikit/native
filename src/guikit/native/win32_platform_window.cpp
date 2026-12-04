@@ -2422,8 +2422,6 @@ bool Win32PlatformWindow::SupportsFileDialogs() const noexcept {
 
 FileDialogResult Win32PlatformWindow::ShowFileDialog(const FileDialogOptions& opts) {
     FileDialogResult result{};
-    result.supported = true;
-    result.accepted = false;
 
     HWND owner = (m_impl && m_impl->hwnd) ? m_impl->hwnd : nullptr;
     if (m_impl) {
