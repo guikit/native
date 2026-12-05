@@ -3661,7 +3661,7 @@ void GlEs3Canvas::DrawGradientRoundRect(
 }
 
 Vec2 GlEs3Canvas::MeasureText(keel::StringRef text, keel::f32 fontSize) {
-    return MeasureTextStyled(text, fontSize, FontStyle::Regular);
+    return MeasureTextStyled(text, fontSize, GetDefaultFontStyle());
 }
 
 Vec2 GlEs3Canvas::MeasureTextStyled(keel::StringRef text, keel::f32 fontSize, FontStyle style) {
@@ -3695,7 +3695,7 @@ keel::f32 GlEs3Canvas::GetLineHeight(keel::f32 fontSize) {
 }
 
 void GlEs3Canvas::DrawText(keel::StringRef text, Vec2 pos, keel::f32 fontSize, Color color) {
-    DrawTextStyled(text, pos, fontSize, color, FontStyle::Regular, 0.0f);
+    DrawTextStyled(text, pos, fontSize, color, GetDefaultFontStyle(), 0.0f);
 }
 
 void GlEs3Canvas::DrawTextStyled(
@@ -3827,7 +3827,7 @@ void GlEs3Canvas::DrawTextBox(
     keel::f32 alignX,
     keel::f32 alignY
 ) {
-    DrawTextBoxStyled(text, bounds, fontSize, color, FontStyle::Regular, alignX, alignY);
+    DrawTextBoxStyled(text, bounds, fontSize, color, GetDefaultFontStyle(), alignX, alignY);
 }
 
 void GlEs3Canvas::DrawTextBoxStyled(

@@ -189,6 +189,14 @@ int main() {
             // Measure text & render full immediate-mode UI frame + custom path + pixels + image + GPU shader pass
             const Vec2 tm = glCanvas.MeasureText("Hello ES3", 16.0f);
             CHECK(tm.x > 20.0f && tm.y > 10.0f);
+            {
+                const Vec2 regNarrow = glCanvas.MeasureText("iiii", 16.0f);
+                const ICanvas::ScopedDefaultFont monoScope(&glCanvas, FontStyle::Monospace);
+                const Vec2 monoNarrow = glCanvas.MeasureText("iiii", 16.0f);
+                const Vec2 monoWide = glCanvas.MeasureText("WWWW", 16.0f);
+                CHECK(monoNarrow.x > regNarrow.x);
+                CHECK(keel::abs(monoWide.x - monoNarrow.x) < 0.05f);
+            }
             CHECK(glCanvas.SupportsGpuShaders());
             CHECK(glCanvas.SupportsBackdropBlur());
 
