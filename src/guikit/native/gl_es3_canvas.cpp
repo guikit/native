@@ -3843,7 +3843,7 @@ void GlEs3Canvas::DrawTextBoxStyled(
     Vec2 dims = MeasureTextStyled(text, fontSize, style);
     bool wasTruncated = false;
     if (dims.x > bounds.w + kTextSubpixelTolerance) {
-        truncated = TextUtil::TruncateWithEllipsis(text, bounds.w, fontSize, this);
+        truncated = TextUtil::TruncateWithEllipsis(text, bounds.w, fontSize, this, style);
         drawStr = truncated;
         dims = MeasureTextStyled(drawStr, fontSize, style);
         wasTruncated = true;
