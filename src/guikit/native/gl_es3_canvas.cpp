@@ -1161,16 +1161,10 @@ struct GlEs3Canvas::Impl {
             return codepoint == o.codepoint && sizeQ4 == o.sizeQ4 &&
                    style == o.style && flags == o.flags;
         }
-    };
 
-    struct AtlasKeyHash {
-        keel::u64 operator()(const AtlasKey& k) const noexcept {
-            keel::u64 h = keel::as<keel::u64>(k.codepoint);
-            h ^= (keel::as<keel::u64>(k.sizeQ4) |
-                  (keel::as<keel::u64>(k.style) << 16) |
-                  (keel::as<keel::u64>(k.flags) << 24)) * 0x9e3779b97f4a7c15ULL;
-            h ^= h >> 33;
-            return h * 0xff51afd7ed558ccdULL;
+        template <typename H>
+        friend constexpr void keel_hash(H& h, const AtlasKey& k) noexcept {
+            h.add(k.codepoint, k.sizeQ4, k.style, k.flags);
         }
     };
 
@@ -1447,12 +1441,12 @@ struct GlEs3Canvas::Impl {
 
 #if GUIKIT_HAS_TEXT_RASTERIZER
     TextEngine ft;
-    keel::HashMap<AtlasKey, AtlasGlyph, AtlasKeyHash> atlasMap;
+    keel::HashMap<AtlasKey, AtlasGlyph> atlasMap;
     keel::u32 shelfX{1};
     keel::u32 shelfY{1};
     keel::u32 shelfH{0};
 
-    keel::HashMap<AtlasKey, AtlasGlyph, AtlasKeyHash> atlasLcdMap;
+    keel::HashMap<AtlasKey, AtlasGlyph> atlasLcdMap;
     keel::u32 lcdShelfX{1};
     keel::u32 lcdShelfY{1};
     keel::u32 lcdShelfH{0};
