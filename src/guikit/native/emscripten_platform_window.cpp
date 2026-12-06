@@ -103,17 +103,19 @@ void* EmscriptenGlProcSentinel(const char* /*procName*/) noexcept {
     if (code == "NumpadDivide") return Key::NumpadDivide;
     if (code == "NumpadDecimal") return Key::NumpadDecimal;
 
-    if (code == "Minus" || key == "-") return Key::Minus;
-    if (code == "Equal" || key == "=" || key == "+") return Key::Equal;
-    if (code == "BracketLeft" || key == "[") return Key::LeftBracket;
-    if (code == "BracketRight" || key == "]") return Key::RightBracket;
-    if (code == "Backslash" || key == "\\") return Key::Backslash;
-    if (code == "Semicolon" || key == ";") return Key::Semicolon;
-    if (code == "Quote" || key == "'") return Key::Apostrophe;
-    if (code == "Backquote" || key == "`") return Key::Grave;
-    if (code == "Comma" || key == ",") return Key::Comma;
-    if (code == "Period" || key == ".") return Key::Period;
-    if (code == "Slash" || key == "/") return Key::Slash;
+    // Match physical punctuation codes BEFORE layout-dependent `key` strings
+    // (e.g. on Russian layout, physical Slash has `code == "Slash"` and `key == "."`)
+    if (code == "Minus") return Key::Minus;
+    if (code == "Equal") return Key::Equal;
+    if (code == "BracketLeft") return Key::LeftBracket;
+    if (code == "BracketRight") return Key::RightBracket;
+    if (code == "Backslash" || code == "IntlBackslash") return Key::Backslash;
+    if (code == "Semicolon") return Key::Semicolon;
+    if (code == "Quote") return Key::Apostrophe;
+    if (code == "Backquote") return Key::Grave;
+    if (code == "Comma") return Key::Comma;
+    if (code == "Period") return Key::Period;
+    if (code == "Slash") return Key::Slash;
 
     if (code == "F1" || key == "F1") return Key::F1;
     if (code == "F2" || key == "F2") return Key::F2;
@@ -127,6 +129,18 @@ void* EmscriptenGlProcSentinel(const char* /*procName*/) noexcept {
     if (code == "F10" || key == "F10") return Key::F10;
     if (code == "F11" || key == "F11") return Key::F11;
     if (code == "F12" || key == "F12") return Key::F12;
+
+    if (key == "-") return Key::Minus;
+    if (key == "=" || key == "+") return Key::Equal;
+    if (key == "[") return Key::LeftBracket;
+    if (key == "]") return Key::RightBracket;
+    if (key == "\\") return Key::Backslash;
+    if (key == ";") return Key::Semicolon;
+    if (key == "'") return Key::Apostrophe;
+    if (key == "`") return Key::Grave;
+    if (key == ",") return Key::Comma;
+    if (key == ".") return Key::Period;
+    if (key == "/") return Key::Slash;
     return Key::None;
 }
 
@@ -488,7 +502,11 @@ struct EmscriptenPlatformWindow::Impl {
             }
         }
 
-        if (!mods.ctrl && !mods.alt && IsPrintableUtf8SingleChar(key)) {
+        const bool isAsciiAlpha = (key.size() == 1u) &&
+            ((key[0] >= 'a' && key[0] <= 'z') || (key[0] >= 'A' && key[0] <= 'Z'));
+        const bool allowPlainOrAltGr = (!mods.ctrl && !mods.alt && !mods.super) ||
+                                       (mods.ctrl && mods.alt && !mods.super && !isAsciiAlpha);
+        if (allowPlainOrAltGr && IsPrintableUtf8SingleChar(key)) {
             self->ui->OnTextInput(key);
         }
 

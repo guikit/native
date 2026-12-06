@@ -1,12 +1,13 @@
 #pragma once
 
-#include "guikit/core/types.hpp"
+#include "../scancode_keymap.hpp"
+#include "guikit/core/keymap.hpp"
 #include "keel/core.h"
 
 namespace guikit::native::linux_detail {
 
-/// Maps an X11 KeySym / XKB keysym (identical numeric standard) to a GuiKit logical `Key`.
-[[nodiscard]] inline Key MapLinuxKeySym(keel::u32 sym) noexcept {
+/// Maps non-printable control, navigation, keypad, and function X11/XKB keysyms to `Key`.
+[[nodiscard]] inline Key MapLinuxControlKeySym(keel::u32 sym) noexcept {
     switch (sym) {
         case 0xFF63u:
         case 0xFF9Eu: return Key::Insert;        // XK_Insert / XK_KP_Insert
@@ -41,6 +42,44 @@ namespace guikit::native::linux_detail {
         case 0xFF56u:
         case 0xFF9Bu: return Key::PageDown;      // XK_Page_Down / XK_KP_Page_Down
 
+        case 0xFFB0u: return Key::Numpad0;
+        case 0xFFB1u: return Key::Numpad1;
+        case 0xFFB2u: return Key::Numpad2;
+        case 0xFFB3u: return Key::Numpad3;
+        case 0xFFB4u: return Key::Numpad4;
+        case 0xFFB5u: return Key::Numpad5;
+        case 0xFFB6u: return Key::Numpad6;
+        case 0xFFB7u: return Key::Numpad7;
+        case 0xFFB8u: return Key::Numpad8;
+        case 0xFFB9u: return Key::Numpad9;
+        case 0xFFABu: return Key::NumpadAdd;
+        case 0xFFADu: return Key::NumpadSubtract;
+        case 0xFFAAu: return Key::NumpadMultiply;
+        case 0xFFAFu: return Key::NumpadDivide;
+        case 0xFFAEu: return Key::NumpadDecimal;
+
+        case 0xFFBEu: return Key::F1;
+        case 0xFFBFu: return Key::F2;
+        case 0xFFC0u: return Key::F3;
+        case 0xFFC1u: return Key::F4;
+        case 0xFFC2u: return Key::F5;
+        case 0xFFC3u: return Key::F6;
+        case 0xFFC4u: return Key::F7;
+        case 0xFFC5u: return Key::F8;
+        case 0xFFC6u: return Key::F9;
+        case 0xFFC7u: return Key::F10;
+        case 0xFFC8u: return Key::F11;
+        case 0xFFC9u: return Key::F12;
+        default:      return Key::None;
+    }
+}
+
+/// Maps an X11 KeySym / XKB keysym (identical numeric standard) to a GuiKit logical `Key`.
+[[nodiscard]] inline Key MapLinuxKeySym(keel::u32 sym) noexcept {
+    if (const Key ctrl = MapLinuxControlKeySym(sym); ctrl != Key::None) {
+        return ctrl;
+    }
+    switch (sym) {
         case 'a': case 'A': return Key::A;
         case 'b': case 'B': return Key::B;
         case 'c': case 'C': return Key::C;
@@ -79,22 +118,6 @@ namespace guikit::native::linux_detail {
         case '8': return Key::Digit8;
         case '9': return Key::Digit9;
 
-        case 0xFFB0u: return Key::Numpad0;
-        case 0xFFB1u: return Key::Numpad1;
-        case 0xFFB2u: return Key::Numpad2;
-        case 0xFFB3u: return Key::Numpad3;
-        case 0xFFB4u: return Key::Numpad4;
-        case 0xFFB5u: return Key::Numpad5;
-        case 0xFFB6u: return Key::Numpad6;
-        case 0xFFB7u: return Key::Numpad7;
-        case 0xFFB8u: return Key::Numpad8;
-        case 0xFFB9u: return Key::Numpad9;
-        case 0xFFABu: return Key::NumpadAdd;
-        case 0xFFADu: return Key::NumpadSubtract;
-        case 0xFFAAu: return Key::NumpadMultiply;
-        case 0xFFAFu: return Key::NumpadDivide;
-        case 0xFFAEu: return Key::NumpadDecimal;
-
         case '-': case '_': return Key::Minus;
         case '=': case '+': return Key::Equal;
         case '[': case '{': return Key::LeftBracket;
@@ -106,21 +129,23 @@ namespace guikit::native::linux_detail {
         case ',': case '<': return Key::Comma;
         case '.': case '>': return Key::Period;
         case '/': case '?': return Key::Slash;
-
-        case 0xFFBEu: return Key::F1;
-        case 0xFFBFu: return Key::F2;
-        case 0xFFC0u: return Key::F3;
-        case 0xFFC1u: return Key::F4;
-        case 0xFFC2u: return Key::F5;
-        case 0xFFC3u: return Key::F6;
-        case 0xFFC4u: return Key::F7;
-        case 0xFFC5u: return Key::F8;
-        case 0xFFC6u: return Key::F9;
-        case 0xFFC7u: return Key::F10;
-        case 0xFFC8u: return Key::F11;
-        case 0xFFC9u: return Key::F12;
         default: return Key::None;
     }
+}
+
+/// Resolves an X11/XKB hardware keycode (`evdev + 8`) + keysym pair into a layout-independent `Key`.
+/// Control/navigation/numpad/F-keys honor XKB remaps (`CapsLock -> Escape`, `NumLock`), while letters,
+/// digits, and punctuation always use physical scancodes so shortcuts work across EN / RU / DE / FR layouts.
+[[nodiscard]] inline Key MapLinuxKey(keel::u32 xkbKeycode, keel::u32 sym) noexcept {
+    if (const Key ctrl = MapLinuxControlKeySym(sym); ctrl != Key::None) {
+        return ctrl;
+    }
+    if (xkbKeycode >= 8u) {
+        if (const Key phys = scancode_detail::MapPcSet1PrintableScanCode(xkbKeycode - 8u); phys != Key::None) {
+            return phys;
+        }
+    }
+    return MapLinuxKeySym(sym);
 }
 
 } // namespace guikit::native::linux_detail

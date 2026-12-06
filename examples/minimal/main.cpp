@@ -22,7 +22,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
         })) {
             if (auto mb = guikit::MenuBar(ui, {.style = guikit::MenuBarStyle::Header})) {
                 if (auto file = mb.Menu("File")) {
-                    if (file.Item("Reset Telemetry", {.shortcut = "Ctrl+R"})) {
+                    if (file.Item("Reset Telemetry", {.chord = guikit::KeyChord::Primary(guikit::Key::R)})) {
                         thrustPct = 50.0f;
                         pulseCount = 0;
                     }

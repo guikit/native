@@ -410,13 +410,12 @@ void WaylandInput::UpdateMainSurfaceResizeCursor(bool forceApply) noexcept {
 }
 
 void WaylandInput::DispatchXkbKey(keel::u32 xkbKeycode, Context& ui) noexcept {
-    if (!m_xkbState) return;
-    const keel::u32 sym = m_xkb.StateKeyGetOneSym(m_xkbState, xkbKeycode);
-    const Key logicalKey = linux_detail::MapLinuxKeySym(sym);
+    const keel::u32 sym = m_xkbState ? m_xkb.StateKeyGetOneSym(m_xkbState, xkbKeycode) : 0u;
+    const Key logicalKey = linux_detail::MapLinuxKey(xkbKeycode, sym);
     if (logicalKey != Key::None) {
         ui.OnKeyDown(logicalKey, m_keyMods);
     }
-    if (!m_keyMods.ctrl && !m_keyMods.alt && !m_keyMods.super) {
+    if (m_xkbState && !m_keyMods.ctrl && !m_keyMods.alt && !m_keyMods.super) {
         char utf8Buf[64]{};
         const keel::i32 len = m_xkb.StateKeyGetUtf8(m_xkbState, xkbKeycode, utf8Buf, sizeof(utf8Buf) - 1u);
         if (len > 0) {
@@ -749,9 +748,9 @@ void WaylandInput::OnKeyboardKey(void* data, wl_keyboard*, keel::u32 serial, kee
         if (self->m_repeatingKeycode == xkbKeycode) {
             self->m_repeatingKeycode = 0u;
         }
-        if (self->m_host.ui && self->m_xkbState) {
-            const keel::u32 sym = self->m_xkb.StateKeyGetOneSym(self->m_xkbState, xkbKeycode);
-            const Key logicalKey = linux_detail::MapLinuxKeySym(sym);
+        if (self->m_host.ui) {
+            const keel::u32 sym = self->m_xkbState ? self->m_xkb.StateKeyGetOneSym(self->m_xkbState, xkbKeycode) : 0u;
+            const Key logicalKey = linux_detail::MapLinuxKey(xkbKeycode, sym);
             if (logicalKey != Key::None) {
                 self->m_host.ui->OnKeyUp(logicalKey, self->m_keyMods);
             }

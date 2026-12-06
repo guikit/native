@@ -1,4 +1,5 @@
 #include "guikit/native/win32_platform_window.hpp"
+#include "scancode_keymap.hpp"
 
 #if defined(_WIN32)
 
@@ -411,6 +412,46 @@ void ApplyDwmDarkTitlebar(HWND hwnd) noexcept {
         case VK_PRIOR:    return Key::PageUp;
         case VK_NEXT:     return Key::PageDown;
 
+        case VK_NUMPAD0:  return Key::Numpad0;
+        case VK_NUMPAD1:  return Key::Numpad1;
+        case VK_NUMPAD2:  return Key::Numpad2;
+        case VK_NUMPAD3:  return Key::Numpad3;
+        case VK_NUMPAD4:  return Key::Numpad4;
+        case VK_NUMPAD5:  return Key::Numpad5;
+        case VK_NUMPAD6:  return Key::Numpad6;
+        case VK_NUMPAD7:  return Key::Numpad7;
+        case VK_NUMPAD8:  return Key::Numpad8;
+        case VK_NUMPAD9:  return Key::Numpad9;
+        case VK_ADD:      return Key::NumpadAdd;
+        case VK_SUBTRACT: return Key::NumpadSubtract;
+        case VK_MULTIPLY: return Key::NumpadMultiply;
+        case VK_DIVIDE:   return Key::NumpadDivide;
+        case VK_DECIMAL:  return Key::NumpadDecimal;
+
+        case VK_F1:  return Key::F1;
+        case VK_F2:  return Key::F2;
+        case VK_F3:  return Key::F3;
+        case VK_F4:  return Key::F4;
+        case VK_F5:  return Key::F5;
+        case VK_F6:  return Key::F6;
+        case VK_F7:  return Key::F7;
+        case VK_F8:  return Key::F8;
+        case VK_F9:  return Key::F9;
+        case VK_F10: return Key::F10;
+        case VK_F11: return Key::F11;
+        case VK_F12: return Key::F12;
+        default:     break;
+    }
+
+    // Physical Set 1 scancode takes precedence for letters, digits, and punctuation across all OS layouts
+    if (lParam != 0 && (lParam & (1 << 24)) == 0) {
+        const keel::u32 scan = (keel::as<keel::u32>(lParam) >> 16u) & 0xFFu;
+        if (const Key phys = scancode_detail::MapPcSet1PrintableScanCode(scan); phys != Key::None) {
+            return phys;
+        }
+    }
+
+    switch (vk) {
         case 'A': return Key::A;
         case 'B': return Key::B;
         case 'C': return Key::C;
@@ -449,22 +490,6 @@ void ApplyDwmDarkTitlebar(HWND hwnd) noexcept {
         case '8': return Key::Digit8;
         case '9': return Key::Digit9;
 
-        case VK_NUMPAD0:  return Key::Numpad0;
-        case VK_NUMPAD1:  return Key::Numpad1;
-        case VK_NUMPAD2:  return Key::Numpad2;
-        case VK_NUMPAD3:  return Key::Numpad3;
-        case VK_NUMPAD4:  return Key::Numpad4;
-        case VK_NUMPAD5:  return Key::Numpad5;
-        case VK_NUMPAD6:  return Key::Numpad6;
-        case VK_NUMPAD7:  return Key::Numpad7;
-        case VK_NUMPAD8:  return Key::Numpad8;
-        case VK_NUMPAD9:  return Key::Numpad9;
-        case VK_ADD:      return Key::NumpadAdd;
-        case VK_SUBTRACT: return Key::NumpadSubtract;
-        case VK_MULTIPLY: return Key::NumpadMultiply;
-        case VK_DIVIDE:   return Key::NumpadDivide;
-        case VK_DECIMAL:  return Key::NumpadDecimal;
-
         case VK_OEM_MINUS:  return Key::Minus;
         case VK_OEM_PLUS:   return Key::Equal;
         case VK_OEM_4:      return Key::LeftBracket;
@@ -476,20 +501,7 @@ void ApplyDwmDarkTitlebar(HWND hwnd) noexcept {
         case VK_OEM_COMMA:  return Key::Comma;
         case VK_OEM_PERIOD: return Key::Period;
         case VK_OEM_2:      return Key::Slash;
-
-        case VK_F1:  return Key::F1;
-        case VK_F2:  return Key::F2;
-        case VK_F3:  return Key::F3;
-        case VK_F4:  return Key::F4;
-        case VK_F5:  return Key::F5;
-        case VK_F6:  return Key::F6;
-        case VK_F7:  return Key::F7;
-        case VK_F8:  return Key::F8;
-        case VK_F9:  return Key::F9;
-        case VK_F10: return Key::F10;
-        case VK_F11: return Key::F11;
-        case VK_F12: return Key::F12;
-        default:     return Key::None;
+        default:            return Key::None;
     }
 }
 

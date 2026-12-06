@@ -1,8 +1,13 @@
 #include "guikit/native.hpp"
 #include "guikit/backend/vector_backend.hpp"
 #include "guikit/core/assets.hpp"
+#include "../src/guikit/native/scancode_keymap.hpp"
 #include "keel/keel.h"
 #include "keel/math.h"
+
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "../src/guikit/native/linux/linux_keymap.hpp"
+#endif
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -35,6 +40,10 @@ int main() {
     CHECK(IsRendererCompiled(NativeRenderer::Null));
     CHECK(IsRendererCompiled(NativeRenderer::OpenGLES3));
     CHECK(!GetBackendSummary().empty());
+    static_assert(scancode_detail::MapPcSet1PrintableScanCode(0x2Eu) == Key::C);
+    static_assert(scancode_detail::MapPcSet1PrintableScanCode(0x1Fu) == Key::S);
+    static_assert(scancode_detail::MapPcSet1PrintableScanCode(0x35u) == Key::Slash);
+    static_assert(scancode_detail::MapPcSet1PrintableScanCode(0x1Au) == Key::LeftBracket);
 #if defined(__EMSCRIPTEN__)
     CHECK(IsPlatformCompiled(NativePlatform::Emscripten));
 #else
@@ -46,6 +55,17 @@ int main() {
     CHECK(IsPlatformCompiled(NativePlatform::Wayland));
     CHECK(CreateX11PlatformWindow() != nullptr);
     CHECK(CreateWaylandPlatformWindow() != nullptr);
+    {
+        // Verify physical evdev scancode mapping on Russian / non-Latin XKB layouts (`xkbKeycode = evdev + 8`)
+        using guikit::native::linux_detail::MapLinuxKey;
+        CHECK(MapLinuxKey(46u + 8u, 0x06D3u) == Key::C);           // Physical C + XK_Cyrillic_es ('с') -> Key::C
+        CHECK(MapLinuxKey(31u + 8u, 0x06D9u) == Key::S);           // Physical S + XK_Cyrillic_yeru ('ы') -> Key::S
+        CHECK(MapLinuxKey(37u + 8u, 0x06CCu) == Key::K);           // Physical K + XK_Cyrillic_el ('л') -> Key::K
+        CHECK(MapLinuxKey(44u + 8u, 0x06D1u) == Key::Z);           // Physical Z + XK_Cyrillic_ya ('я') -> Key::Z
+        CHECK(MapLinuxKey(53u + 8u, keel::as<keel::u32>('.')) == Key::Slash); // Physical Slash + Russian '.' -> Key::Slash
+        CHECK(MapLinuxKey(26u + 8u, 0x06C8u) == Key::LeftBracket); // Physical '[' + XK_Cyrillic_ha ('х') -> Key::LeftBracket
+        CHECK(MapLinuxKey(58u + 8u, 0xFF1Bu) == Key::Escape);      // XKB CapsLock -> Escape remap still honored!
+    }
 #endif
 #if defined(_WIN32)
     {

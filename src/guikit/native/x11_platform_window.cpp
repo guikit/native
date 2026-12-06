@@ -1149,12 +1149,13 @@ struct X11PlatformWindow::Impl {
             case KeyRelease: {
                 KeyModifiers mods = ExtractX11Modifiers(ev.xkey.state);
                 const KeySym ks = x11.LookupKeysym(&ev.xkey, 0);
-                if (ks == XK_Shift_L || ks == XK_Shift_R) mods.shift = false;
-                else if (ks == XK_Control_L || ks == XK_Control_R) mods.ctrl = false;
-                else if (ks == XK_Alt_L || ks == XK_Alt_R) mods.alt = false;
-                else if (ks == XK_Super_L || ks == XK_Super_R) mods.super = false;
+                const keel::u32 kc = ev.xkey.keycode;
+                if (ks == XK_Shift_L || ks == XK_Shift_R || kc == 50u || kc == 62u) mods.shift = false;
+                else if (ks == XK_Control_L || ks == XK_Control_R || kc == 37u || kc == 105u) mods.ctrl = false;
+                else if (ks == XK_Alt_L || ks == XK_Alt_R || kc == 64u || kc == 108u) mods.alt = false;
+                else if (ks == XK_Super_L || ks == XK_Super_R || kc == 133u || kc == 134u) mods.super = false;
                 ui.SetKeyModifiers(mods);
-                const Key logicalKey = linux_detail::MapLinuxKeySym(keel::as<keel::u32>(ks));
+                const Key logicalKey = linux_detail::MapLinuxKey(kc, keel::as<keel::u32>(ks));
                 if (logicalKey != Key::None) {
                     ui.OnKeyUp(logicalKey, mods);
                 }
@@ -1166,7 +1167,7 @@ struct X11PlatformWindow::Impl {
                 ui.SetKeyModifiers(mods);
 
                 const KeySym ks = x11.LookupKeysym(&ev.xkey, 0);
-                const Key logicalKey = linux_detail::MapLinuxKeySym(keel::as<keel::u32>(ks));
+                const Key logicalKey = linux_detail::MapLinuxKey(ev.xkey.keycode, keel::as<keel::u32>(ks));
                 if (logicalKey != Key::None) {
                     ui.OnKeyDown(logicalKey, mods);
                 }
