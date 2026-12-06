@@ -1,7 +1,7 @@
 #pragma once
 
 #include "guikit/backend/system_dialogs.hpp"
-#include "guikit/core/types.hpp"
+#include "guikit/core/geometry.hpp"
 #include "keel/core.h"
 #include "wayland_protocols.hpp"
 
