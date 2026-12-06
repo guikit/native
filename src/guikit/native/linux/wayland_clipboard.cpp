@@ -1,12 +1,11 @@
 #include "wayland_clipboard.hpp"
 
+#include "keel/os_signal.h"
 #include "keel/time.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
-#include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <signal.h>
 #include <unistd.h>
 #endif
 
@@ -19,12 +18,7 @@ namespace {
 void EnsureSigPipeIgnored() noexcept {
     static bool s_checked = false;
     if (!s_checked) {
-        struct sigaction cur{};
-        if (::sigaction(SIGPIPE, nullptr, &cur) == 0 && cur.sa_handler == SIG_DFL) {
-            struct sigaction ign{};
-            ign.sa_handler = SIG_IGN;
-            (void)::sigaction(SIGPIPE, &ign, nullptr);
-        }
+        (void)keel::os_signal_ignore(keel::OsSignal::Pipe);
         s_checked = true;
     }
 }
@@ -197,14 +191,27 @@ keel::String WaylandClipboard::GetText() {
         pfd.fd = pipeFds[0];
         pfd.events = POLLIN;
         const keel::i32 rc = ::poll(&pfd, 1, keel::as<keel::i32>(deadlineMs - now));
-        if (rc <= 0) break;
-        const keel::isize n = ::read(pipeFds[0], buf, sizeof(buf));
-        if (n > 0) {
-            result.append(keel::StringRef(buf, keel::as<keel::usize>(n)));
-            if (result.size() >= 1024u * 1024u) break;
-        } else if (n == 0) {
-            break;
-        } else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+        if (rc == 0) break;
+        if (rc < 0) continue;
+        if ((pfd.revents & POLLNVAL) != 0) break;
+        if ((pfd.revents & POLLIN) != 0) {
+            bool done = false;
+            for (;;) {
+                const keel::isize n = ::read(pipeFds[0], buf, sizeof(buf));
+                if (n > 0) {
+                    result.append(keel::StringRef(buf, keel::as<keel::usize>(n)));
+                    if (result.size() >= 1024u * 1024u) {
+                        done = true;
+                        break;
+                    }
+                } else {
+                    if (n == 0) done = true;
+                    break;
+                }
+            }
+            if (done) break;
+        }
+        if ((pfd.revents & (POLLHUP | POLLERR)) != 0) {
             break;
         }
     }
@@ -260,16 +267,33 @@ void WaylandClipboard::OnDataSourceSend(void* data, wl_data_source*, const char*
     if (fd < 0) return;
     EnsureSigPipeIgnored();
     if (self && !self->m_clipboardText.empty()) {
+        const keel::i32 fl = ::fcntl(fd, F_GETFL, 0);
+        if (fl >= 0) {
+            (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+        }
         const char* ptr = self->m_clipboardText.c_str();
         keel::usize remaining = self->m_clipboardText.size();
+        const keel::u64 hardDeadlineMs = keel::monotonic_ms() + 1000u;
+        keel::u64 stallDeadlineMs = keel::monotonic_ms() + 200u;
         while (remaining > 0u) {
             const keel::isize written = ::write(fd, ptr, remaining);
-            if (written <= 0) {
-                if (written < 0 && errno == EINTR) continue;
+            if (written > 0) {
+                ptr += written;
+                remaining -= keel::as<keel::usize>(written);
+                stallDeadlineMs = keel::monotonic_ms() + 200u;
+                continue;
+            }
+            const keel::u64 now = keel::monotonic_ms();
+            const keel::u64 limitMs = stallDeadlineMs < hardDeadlineMs ? stallDeadlineMs : hardDeadlineMs;
+            if (now >= limitMs) break;
+            struct pollfd pfd{};
+            pfd.fd = fd;
+            pfd.events = POLLOUT;
+            const keel::i32 rc = ::poll(&pfd, 1, keel::as<keel::i32>(limitMs - now));
+            if (rc == 0) break;
+            if (rc > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
                 break;
             }
-            ptr += written;
-            remaining -= keel::as<keel::usize>(written);
         }
     }
     ::close(fd);
