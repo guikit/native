@@ -242,7 +242,19 @@ uniform int u_ClipCount;
 uniform vec4 u_ClipRects[4];
 uniform vec4 u_ClipRadii;
 
+#ifdef GUIKIT_DUAL_SOURCE_LCD
+layout(location = 0, index = 0) out vec4 FragColor;
+layout(location = 0, index = 1) out vec4 FragMask;
+void emitQuadOut(vec3 rgb, float a) {
+    FragColor = vec4(rgb, a);
+    FragMask  = vec4(a);
+}
+#else
 out vec4 FragColor;
+void emitQuadOut(vec3 rgb, float a) {
+    FragColor = vec4(rgb, a);
+}
+#endif
 
 float sdRoundedBox(vec2 p, vec2 b, float r) {
     float rr = min(r, min(b.x, b.y));
@@ -333,7 +345,7 @@ void main() {
         float cov = 1.0 - smoothstep(-0.65, 0.65, d);
         float alpha = v_Fill.a * cov * clipCov;
         if (alpha <= 0.001) discard;
-        FragColor = vec4(v_Fill.rgb, alpha);
+        emitQuadOut(v_Fill.rgb, alpha);
         return;
     }
 
@@ -348,7 +360,7 @@ void main() {
         vec4 col = texel * v_Fill;
         col.a *= mask * clipCov;
         if (col.a <= 0.001) discard;
-        FragColor = col;
+        emitQuadOut(col.rgb, col.a);
         return;
     }
 
@@ -359,7 +371,7 @@ void main() {
         float cov = roundedBoxShadow(v_LocalPx, v_Uv.xy, strokeW, radius);
         float alpha = v_Fill.a * cov * clipCov;
         if (alpha <= 0.001) discard;
-        FragColor = vec4(v_Fill.rgb, alpha);
+        emitQuadOut(v_Fill.rgb, alpha);
         return;
     }
 
@@ -395,7 +407,7 @@ void main() {
         float cov = 1.0 - smoothstep(-0.65, 0.65, d);
         float alpha = v_Fill.a * cov * clipCov;
         if (alpha <= 0.001) discard;
-        FragColor = vec4(v_Fill.rgb, alpha);
+        emitQuadOut(v_Fill.rgb, alpha);
         return;
     }
 
@@ -424,11 +436,11 @@ void main() {
             float lightOnDark = pow(cov, 1.0 / 1.8);
             cov = mix(darkOnLight, lightOnDark, luma);
         }
-        FragColor = vec4(v_Fill.rgb, v_Fill.a * cov * clipCov);
+        emitQuadOut(v_Fill.rgb, v_Fill.a * cov * clipCov);
         return;
     }
 
-    // Modes 4 & 5: Per-channel LCD subpixel RGB/BGR via hardware GL_CONSTANT_COLOR + GL_ONE_MINUS_SRC_COLOR
+    // Modes 4 & 5: Per-channel LCD subpixel RGB/BGR (Desktop GL 3.3 dual-source GL_SRC1_COLOR, GLES 3.0 GL_CONSTANT_COLOR)
     vec3 cov3 = texture(u_Tex, v_Uv.xy).rgb;
     if (mode >= 4.5) {
         cov3 = cov3.bgr;
@@ -458,7 +470,13 @@ void main() {
         cov3 = mix(darkOnLight, lightOnDark, luma);
     }
     vec3 effCov = cov3 * (v_Fill.a * clipCov);
-    FragColor = vec4(effCov, max(effCov.r, max(effCov.g, effCov.b)));
+    float maxCov = max(effCov.r, max(effCov.g, effCov.b));
+#ifdef GUIKIT_DUAL_SOURCE_LCD
+    FragColor = vec4(v_Fill.rgb * effCov, maxCov);
+    FragMask  = vec4(effCov, maxCov);
+#else
+    FragColor = vec4(effCov, maxCov);
+#endif
 }
 )GLSL";
 
@@ -531,17 +549,20 @@ static constexpr const char* kKawaseDownFragBody = R"GLSL(
 uniform sampler2D u_Tex;
 uniform vec2 u_HalfPixel;
 uniform float u_Offset;
+uniform vec4 u_UvClamp; // xy=minUv, zw=maxUv
 
 in vec2 v_Uv;
 out vec4 FragColor;
 
 void main() {
     vec2 o = u_HalfPixel * u_Offset;
-    vec4 sum = texture(u_Tex, v_Uv) * 4.0;
-    sum += texture(u_Tex, v_Uv - o);
-    sum += texture(u_Tex, v_Uv + o);
-    sum += texture(u_Tex, v_Uv + vec2(o.x, -o.y));
-    sum += texture(u_Tex, v_Uv - vec2(o.x, -o.y));
+    vec2 lo = u_UvClamp.xy;
+    vec2 hi = u_UvClamp.zw;
+    vec4 sum = texture(u_Tex, clamp(v_Uv, lo, hi)) * 4.0;
+    sum += texture(u_Tex, clamp(v_Uv - o, lo, hi));
+    sum += texture(u_Tex, clamp(v_Uv + o, lo, hi));
+    sum += texture(u_Tex, clamp(v_Uv + vec2(o.x, -o.y), lo, hi));
+    sum += texture(u_Tex, clamp(v_Uv - vec2(o.x, -o.y), lo, hi));
     FragColor = sum * 0.125;
 }
 )GLSL";
@@ -550,32 +571,36 @@ static constexpr const char* kKawaseUpFragBody = R"GLSL(
 uniform sampler2D u_Tex;
 uniform vec2 u_HalfPixel;
 uniform float u_Offset;
+uniform vec4 u_UvClamp; // xy=minUv, zw=maxUv
 
 in vec2 v_Uv;
 out vec4 FragColor;
 
 void main() {
     vec2 o = u_HalfPixel * u_Offset;
-    vec4 sum = texture(u_Tex, v_Uv + vec2(-o.x * 2.0, 0.0));
-    sum += texture(u_Tex, v_Uv + vec2(-o.x, o.y)) * 2.0;
-    sum += texture(u_Tex, v_Uv + vec2(0.0, o.y * 2.0));
-    sum += texture(u_Tex, v_Uv + vec2(o.x, o.y)) * 2.0;
-    sum += texture(u_Tex, v_Uv + vec2(o.x * 2.0, 0.0));
-    sum += texture(u_Tex, v_Uv + vec2(o.x, -o.y)) * 2.0;
-    sum += texture(u_Tex, v_Uv + vec2(0.0, -o.y * 2.0));
-    sum += texture(u_Tex, v_Uv + vec2(-o.x, -o.y)) * 2.0;
+    vec2 lo = u_UvClamp.xy;
+    vec2 hi = u_UvClamp.zw;
+    vec4 sum = texture(u_Tex, clamp(v_Uv + vec2(-o.x * 2.0, 0.0), lo, hi));
+    sum += texture(u_Tex, clamp(v_Uv + vec2(-o.x, o.y), lo, hi)) * 2.0;
+    sum += texture(u_Tex, clamp(v_Uv + vec2(0.0, o.y * 2.0), lo, hi));
+    sum += texture(u_Tex, clamp(v_Uv + vec2(o.x, o.y), lo, hi)) * 2.0;
+    sum += texture(u_Tex, clamp(v_Uv + vec2(o.x * 2.0, 0.0), lo, hi));
+    sum += texture(u_Tex, clamp(v_Uv + vec2(o.x, -o.y), lo, hi)) * 2.0;
+    sum += texture(u_Tex, clamp(v_Uv + vec2(0.0, -o.y * 2.0), lo, hi));
+    sum += texture(u_Tex, clamp(v_Uv + vec2(-o.x, -o.y), lo, hi)) * 2.0;
     FragColor = sum * (1.0 / 12.0);
 }
 )GLSL";
 
 static constexpr const char* kBlitFragBody = R"GLSL(
 uniform sampler2D u_Tex;
+uniform vec2 u_UvScale;
 
 in vec2 v_Uv;
 out vec4 FragColor;
 
 void main() {
-    FragColor = texture(u_Tex, v_Uv);
+    FragColor = texture(u_Tex, v_Uv * u_UvScale);
 }
 )GLSL";
 
@@ -610,6 +635,7 @@ static constexpr const char* kGlassFragBody = R"GLSL(
 uniform sampler2D u_SceneTex;
 uniform sampler2D u_BlurTex;
 uniform vec2 u_Viewport;
+uniform vec2 u_TexCap;
 uniform vec4 u_Tint;
 uniform vec4 u_TintEnd;
 uniform vec4 u_TintAxis; // xy=startUV, zw=deltaUV
@@ -682,28 +708,32 @@ void main() {
     float edgeT = clamp(1.0 + d / rimPx, 0.0, 1.0);
     float lensCurve = edgeT * edgeT * (3.0 - 2.0 * edgeT);
 
-    vec2 baseUv = vec2(
-        v_ScreenPx.x / max(u_Viewport.x, 1.0),
-        1.0 - v_ScreenPx.y / max(u_Viewport.y, 1.0)
-    );
+    vec2 invCap = 1.0 / max(u_TexCap, vec2(1.0));
+    vec2 activePx = max(u_Viewport, vec2(1.0));
+    vec2 sceneMin = vec2(0.5) * invCap;
+    vec2 sceneMax = max(sceneMin, (activePx - vec2(0.5)) * invCap);
+    vec2 blurMin = vec2(1.0) * invCap;
+    vec2 blurMax = max(blurMin, (activePx - vec2(1.0)) * invCap);
+
+    vec2 baseUv = vec2(v_ScreenPx.x, activePx.y - v_ScreenPx.y) * invCap;
     vec2 uvNormal = vec2(grad.x, -grad.y);
     float refractPx = u_GlassA.z * 14.0 * dpi * lensCurve;
-    vec2 refractUv = -uvNormal * (refractPx / max(u_Viewport, vec2(1.0)));
-    vec2 dispUv = uvNormal * (u_GlassA.w * 3.5 * dpi * lensCurve / max(u_Viewport, vec2(1.0)));
+    vec2 refractUv = -uvNormal * (refractPx * invCap);
+    vec2 dispUv = uvNormal * (u_GlassA.w * 3.5 * dpi * lensCurve * invCap);
 
-    vec2 uvC = clamp(baseUv + refractUv, vec2(0.001), vec2(0.999));
-    vec2 uvR = clamp(uvC + dispUv, vec2(0.001), vec2(0.999));
-    vec2 uvB = clamp(uvC - dispUv, vec2(0.001), vec2(0.999));
+    vec2 uvC = baseUv + refractUv;
+    vec2 uvR = uvC + dispUv;
+    vec2 uvB = uvC - dispUv;
 
     vec3 sharpCol = vec3(
-        texture(u_SceneTex, uvR).r,
-        texture(u_SceneTex, uvC).g,
-        texture(u_SceneTex, uvB).b
+        texture(u_SceneTex, clamp(uvR, sceneMin, sceneMax)).r,
+        texture(u_SceneTex, clamp(uvC, sceneMin, sceneMax)).g,
+        texture(u_SceneTex, clamp(uvB, sceneMin, sceneMax)).b
     );
     vec3 blurCol = vec3(
-        texture(u_BlurTex, uvR).r,
-        texture(u_BlurTex, uvC).g,
-        texture(u_BlurTex, uvB).b
+        texture(u_BlurTex, clamp(uvR, blurMin, blurMax)).r,
+        texture(u_BlurTex, clamp(uvC, blurMin, blurMax)).g,
+        texture(u_BlurTex, clamp(uvB, blurMin, blurMax)).b
     );
 
     float frost = clamp(u_GlassB.z, 0.0, 1.0);
@@ -1026,16 +1056,17 @@ void main() {
     const GlEs3Api& gl,
     GLenum type,
     bool isDesktopGl,
-    const char* body
+    const char* body,
+    const char* extraDefines = nullptr
 ) {
     const char* header = isDesktopGl
         ? "#version 330 core\n"
         : "#version 300 es\nprecision highp float;\n";
-    const GLchar* sources[2] = {header, body};
+    const GLchar* sources[3] = {header, extraDefines ? extraDefines : "", body};
 
     GLuint shader = gl.CreateShader(type);
     if (shader == 0u) return 0u;
-    gl.ShaderSource(shader, 2, sources, nullptr);
+    gl.ShaderSource(shader, 3, sources, nullptr);
     gl.CompileShader(shader);
 
     GLint status = 0;
@@ -1055,11 +1086,12 @@ void main() {
     const GlEs3Api& gl,
     bool isDesktopGl,
     const char* vertBody,
-    const char* fragBody
+    const char* fragBody,
+    const char* fragExtraDefines = nullptr
 ) {
     GLuint vs = CompileShader(gl, kGlVertexShader, isDesktopGl, vertBody);
     if (vs == 0u) return 0u;
-    GLuint fs = CompileShader(gl, kGlFragmentShader, isDesktopGl, fragBody);
+    GLuint fs = CompileShader(gl, kGlFragmentShader, isDesktopGl, fragBody, fragExtraDefines);
     if (fs == 0u) {
         gl.DeleteShader(vs);
         return 0u;
@@ -1182,6 +1214,7 @@ struct GlEs3Canvas::Impl {
     GlEs3Api gl{};
     bool initialized{false};
     bool isDesktopGl{false};
+    bool dualSourceLcd{false};
     keel::i32 msaaSamples{0};
     keel::i32 stencilBits{0};
     keel::String glVersion;
@@ -1324,6 +1357,7 @@ struct GlEs3Canvas::Impl {
         keel::u32 count{0};
         GLuint tex{0};
         bool isLcd{false};
+        bool allOpaqueSharp{false};
         keel::u32 lcdRgbKey{0u};
         ScissorState scissor{};
         keel::u16 roundedClipIdx{0u};
@@ -1333,6 +1367,9 @@ struct GlEs3Canvas::Impl {
     // Lazy GPU backdrop-blur & Glass SDF pipeline resources (0 VRAM / 0 cost when unused)
     static constexpr keel::usize kBlurLevels = 3u;
     static constexpr keel::u32 kMaxBlurCapturesPerFrame = 64u;
+    static constexpr keel::u32 kGlassCapStep = 256u;         // Always a multiple of (1 << kBlurLevels) = 8
+    static constexpr keel::u32 kGlassShrinkDelayFrames = 90u; // Hysteresis before shrinking oversized FBOs
+    static constexpr keel::u32 kGlassIdleReleaseFrames = 180u;
     bool fboSupported{false};
     bool glassInitFailed{false};
     bool usedGlassPrevFrame{false};
@@ -1344,8 +1381,13 @@ struct GlEs3Canvas::Impl {
     keel::f32 cachedBlurOffset{0.0f};
     keel::u32 blurCapturesThisFrame{0};
 
-    keel::u32 glassFbW{0};
-    keel::u32 glassFbH{0};
+    keel::u32 glassCapW{0};
+    keel::u32 glassCapH{0};
+    keel::u32 glassActiveW{0};
+    keel::u32 glassActiveH{0};
+    keel::u32 glassShrinkStreak{0};
+    keel::u32 glassUnusedStreak{0};
+    keel::u32 glassFboAllocCount{0};
     GLuint emptyVao{0};
     GLuint sceneFbo{0};
     GLuint sceneTex{0};
@@ -1354,24 +1396,28 @@ struct GlEs3Canvas::Impl {
     GLuint sceneSnapTex{0};
     GLuint blurFbo[kBlurLevels]{};
     GLuint blurTex[kBlurLevels]{};
-    keel::u32 blurW[kBlurLevels]{};
-    keel::u32 blurH[kBlurLevels]{};
+    keel::u32 blurCapW[kBlurLevels]{};
+    keel::u32 blurCapH[kBlurLevels]{};
 
     GLuint kawaseDownProg{0};
     GLint kawaseDownLocTex{-1};
     GLint kawaseDownLocHalfPx{-1};
     GLint kawaseDownLocOffset{-1};
+    GLint kawaseDownLocUvClamp{-1};
 
     GLuint kawaseUpProg{0};
     GLint kawaseUpLocTex{-1};
     GLint kawaseUpLocHalfPx{-1};
     GLint kawaseUpLocOffset{-1};
+    GLint kawaseUpLocUvClamp{-1};
 
     GLuint blitProg{0};
     GLint blitLocTex{-1};
+    GLint blitLocUvScale{-1};
 
     GLuint glassProg{0};
     GLint glassLocViewport{-1};
+    GLint glassLocTexCap{-1};
     GLint glassLocRect{-1};
     GLint glassLocSceneTex{-1};
     GLint glassLocBlurTex{-1};
@@ -1492,8 +1538,28 @@ struct GlEs3Canvas::Impl {
             glRenderer = keel::String::from(reinterpret_cast<const char*>(ren));
         }
 
+        dualSourceLcd = false;
+        if (isDesktopGl && gl.GetIntegerv) {
+            while (gl.GetError() != 0u) {}
+            GLint maxDual = 0;
+            gl.GetIntegerv(kGlMaxDualSourceDrawBuffers, &maxDual);
+            if (gl.GetError() == 0u && maxDual >= 1) {
+                dualSourceLcd = true;
+            }
+        }
+
         rectProg = LinkProgram(gl, isDesktopGl, kRectVertBody, kRectFragBody);
-        quadProg = LinkProgram(gl, isDesktopGl, kQuadVertBody, kQuadFragBody);
+        quadProg = LinkProgram(
+            gl,
+            isDesktopGl,
+            kQuadVertBody,
+            kQuadFragBody,
+            dualSourceLcd ? "#define GUIKIT_DUAL_SOURCE_LCD 1\n" : nullptr
+        );
+        if (quadProg == 0u && dualSourceLcd) {
+            dualSourceLcd = false;
+            quadProg = LinkProgram(gl, isDesktopGl, kQuadVertBody, kQuadFragBody);
+        }
         triProg = LinkProgram(gl, isDesktopGl, kTriVertBody, kTriFragBody);
         if (rectProg == 0u || quadProg == 0u || triProg == 0u) {
             Shutdown();
@@ -1699,12 +1765,14 @@ struct GlEs3Canvas::Impl {
             for (keel::usize i = 0u; i < kBlurLevels; ++i) {
                 if (blurTex[i] != 0u) gl.DeleteTextures(1, &blurTex[i]);
                 blurTex[i] = 0u;
-                blurW[i] = 0u;
-                blurH[i] = 0u;
+                blurCapW[i] = 0u;
+                blurCapH[i] = 0u;
             }
         }
         sceneFbo = sceneTex = sceneStencilRbo = sceneSnapFbo = sceneSnapTex = 0u;
-        glassFbW = glassFbH = 0u;
+        glassCapW = glassCapH = 0u;
+        glassActiveW = glassActiveH = 0u;
+        glassShrinkStreak = 0u;
         blurValid = false;
         cachedBlurOffset = 0.0f;
     }
@@ -1881,6 +1949,11 @@ struct GlEs3Canvas::Impl {
         return status == kGlFramebufferComplete;
     }
 
+    [[nodiscard]] static constexpr keel::u32 AlignUpGlassCap(keel::u32 v) noexcept {
+        const keel::u32 clamped = (v < 64u) ? 64u : v;
+        return (clamped + (kGlassCapStep - 1u)) & ~(kGlassCapStep - 1u);
+    }
+
     [[nodiscard]] bool EnsureGlassResources() noexcept {
         if (!initialized || !fboSupported || glassInitFailed || fbWidth == 0u || fbHeight == 0u) {
             return false;
@@ -1901,14 +1974,18 @@ struct GlEs3Canvas::Impl {
             kawaseDownLocTex = gl.GetUniformLocation(kawaseDownProg, "u_Tex");
             kawaseDownLocHalfPx = gl.GetUniformLocation(kawaseDownProg, "u_HalfPixel");
             kawaseDownLocOffset = gl.GetUniformLocation(kawaseDownProg, "u_Offset");
+            kawaseDownLocUvClamp = gl.GetUniformLocation(kawaseDownProg, "u_UvClamp");
 
             kawaseUpLocTex = gl.GetUniformLocation(kawaseUpProg, "u_Tex");
             kawaseUpLocHalfPx = gl.GetUniformLocation(kawaseUpProg, "u_HalfPixel");
             kawaseUpLocOffset = gl.GetUniformLocation(kawaseUpProg, "u_Offset");
+            kawaseUpLocUvClamp = gl.GetUniformLocation(kawaseUpProg, "u_UvClamp");
 
             blitLocTex = gl.GetUniformLocation(blitProg, "u_Tex");
+            blitLocUvScale = gl.GetUniformLocation(blitProg, "u_UvScale");
 
             glassLocViewport = gl.GetUniformLocation(glassProg, "u_Viewport");
+            glassLocTexCap = gl.GetUniformLocation(glassProg, "u_TexCap");
             glassLocRect = gl.GetUniformLocation(glassProg, "u_Rect");
             glassLocSceneTex = gl.GetUniformLocation(glassProg, "u_SceneTex");
             glassLocBlurTex = gl.GetUniformLocation(glassProg, "u_BlurTex");
@@ -1929,17 +2006,34 @@ struct GlEs3Canvas::Impl {
             glassLocClipRadii = gl.GetUniformLocation(glassProg, "u_ClipRadii");
         }
 
-        if (sceneFbo == 0u || glassFbW != fbWidth || glassFbH != fbHeight) {
+        const keel::u32 wantCapW = AlignUpGlassCap(fbWidth);
+        const keel::u32 wantCapH = AlignUpGlassCap(fbHeight);
+        const bool needGrow = (sceneFbo == 0u) || (fbWidth > glassCapW) || (fbHeight > glassCapH);
+        bool needShrink = false;
+        if (!needGrow && (wantCapW < glassCapW || wantCapH < glassCapH)) {
+            const keel::u64 wantArea = keel::as<keel::u64>(wantCapW) * keel::as<keel::u64>(wantCapH);
+            const keel::u64 curArea  = keel::as<keel::u64>(glassCapW) * keel::as<keel::u64>(glassCapH);
+            if (wantArea * 2u <= curArea) {
+                ++glassShrinkStreak;
+                needShrink = (glassShrinkStreak >= kGlassShrinkDelayFrames);
+            } else {
+                glassShrinkStreak = 0u;
+            }
+        } else {
+            glassShrinkStreak = 0u;
+        }
+
+        if (needGrow || needShrink) {
             ReleaseGlassFbos();
-            bool ok = CreateColorFbo(sceneFbo, sceneTex, fbWidth, fbHeight, &sceneStencilRbo);
-            ok = ok && CreateColorFbo(sceneSnapFbo, sceneSnapTex, fbWidth, fbHeight, nullptr);
-            keel::u32 lw = fbWidth;
-            keel::u32 lh = fbHeight;
+            bool ok = CreateColorFbo(sceneFbo, sceneTex, wantCapW, wantCapH, &sceneStencilRbo);
+            ok = ok && CreateColorFbo(sceneSnapFbo, sceneSnapTex, wantCapW, wantCapH, nullptr);
+            keel::u32 lw = wantCapW;
+            keel::u32 lh = wantCapH;
             for (keel::usize i = 0u; i < kBlurLevels && ok; ++i) {
                 lw = keel::max<keel::u32>(1u, lw >> 1u);
                 lh = keel::max<keel::u32>(1u, lh >> 1u);
-                blurW[i] = lw;
-                blurH[i] = lh;
+                blurCapW[i] = lw;
+                blurCapH[i] = lh;
                 ok = CreateColorFbo(blurFbo[i], blurTex[i], lw, lh, nullptr);
             }
             if (!ok) {
@@ -1947,8 +2041,16 @@ struct GlEs3Canvas::Impl {
                 glassInitFailed = true;
                 return false;
             }
-            glassFbW = fbWidth;
-            glassFbH = fbHeight;
+            glassCapW = wantCapW;
+            glassCapH = wantCapH;
+            ++glassFboAllocCount;
+        }
+
+        if (glassActiveW != fbWidth || glassActiveH != fbHeight) {
+            glassActiveW = fbWidth;
+            glassActiveH = fbHeight;
+            blurValid = false;
+            cachedBlurOffset = 0.0f;
         }
         return true;
     }
@@ -2021,20 +2123,33 @@ struct GlEs3Canvas::Impl {
         gl.BindVertexArray(emptyVao);
         gl.ActiveTexture(kGlTexture0);
 
-        auto applyLevelScissor = [&](keel::u32 lvlW, keel::u32 lvlH, keel::f32 extraTexels) noexcept {
+        auto applyLevelScissor = [&](keel::usize lvlIdx, keel::f32 extraTexels) noexcept {
+            const keel::u32 capW = blurCapW[lvlIdx];
+            const keel::u32 capH = blurCapH[lvlIdx];
+            const keel::f32 scale = 1.0f / keel::as<keel::f32>(1u << (lvlIdx + 1u));
+            const GLint maxActW = keel::min(keel::as<GLint>(capW), keel::ceil_i32(fbWf * scale) + 2);
+            const GLint maxActH = keel::min(keel::as<GLint>(capH), keel::ceil_i32(fbHf * scale) + 2);
+            gl.Enable(kGlScissorTest);
             if (fullScreen) {
-                gl.Disable(kGlScissorTest);
+                gl.Scissor(0, 0, keel::max(1, maxActW), keel::max(1, maxActH));
                 return;
             }
-            const keel::f32 sx = keel::as<keel::f32>(lvlW) / keel::max(1.0f, fbWf);
-            const keel::f32 sy = keel::as<keel::f32>(lvlH) / keel::max(1.0f, fbHf);
-            const GLint x0 = keel::max(0, keel::floor_i32(snapPx.x * sx - extraTexels));
-            const GLint x1 = keel::min(keel::as<GLint>(lvlW), keel::ceil_i32(snapPx.Right() * sx + extraTexels));
-            const GLint yTop0 = keel::max(0, keel::floor_i32(snapPx.y * sy - extraTexels));
-            const GLint yTop1 = keel::min(keel::as<GLint>(lvlH), keel::ceil_i32(snapPx.Bottom() * sy + extraTexels));
-            const GLint glY = keel::max(0, keel::as<GLint>(lvlH) - yTop1);
-            gl.Enable(kGlScissorTest);
-            gl.Scissor(x0, glY, keel::max(1, x1 - x0), keel::max(1, yTop1 - yTop0));
+            const GLint x0 = keel::max(0, keel::floor_i32(snapPx.x * scale - extraTexels));
+            const GLint x1 = keel::min(maxActW, keel::ceil_i32(snapPx.Right() * scale + extraTexels));
+            const GLint glY0 = keel::max(0, keel::floor_i32((fbHf - snapPx.Bottom()) * scale - extraTexels));
+            const GLint glY1 = keel::min(maxActH, keel::ceil_i32((fbHf - snapPx.y) * scale + extraTexels));
+            gl.Scissor(x0, glY0, keel::max(1, x1 - x0), keel::max(1, glY1 - glY0));
+        };
+
+        auto setSourceUvClamp = [&](GLint locClamp, keel::u32 srcCapW, keel::u32 srcCapH, keel::f32 srcActW, keel::f32 srcActH) noexcept {
+            if (locClamp < 0) return;
+            const keel::f32 invW = 1.0f / keel::max(1.0f, keel::as<keel::f32>(srcCapW));
+            const keel::f32 invH = 1.0f / keel::max(1.0f, keel::as<keel::f32>(srcCapH));
+            const keel::f32 minU = 0.5f * invW;
+            const keel::f32 minV = 0.5f * invH;
+            const keel::f32 maxU = keel::max(minU, (keel::max(1.0f, srcActW) - 0.5f) * invW);
+            const keel::f32 maxV = keel::max(minV, (keel::max(1.0f, srcActH) - 0.5f) * invH);
+            gl.Uniform4f(locClamp, minU, minV, maxU, maxV);
         };
 
         // 2. Dual-Kawase Downsample: sceneSnapTex -> blur[0] -> blur[1] -> blur[2]
@@ -2042,18 +2157,23 @@ struct GlEs3Canvas::Impl {
         gl.Uniform1i(kawaseDownLocTex, 0);
         gl.Uniform1f(kawaseDownLocOffset, offset);
         GLuint srcTex = sceneSnapTex;
-        keel::u32 srcW = fbWidth;
-        keel::u32 srcH = fbHeight;
+        keel::u32 srcCapW = glassCapW;
+        keel::u32 srcCapH = glassCapH;
+        keel::f32 srcActW = fbWf;
+        keel::f32 srcActH = fbHf;
         for (keel::usize i = 0u; i < kBlurLevels; ++i) {
             gl.BindFramebuffer(kGlFramebuffer, blurFbo[i]);
-            gl.Viewport(0, 0, keel::as<GLsizei>(blurW[i]), keel::as<GLsizei>(blurH[i]));
-            applyLevelScissor(blurW[i], blurH[i], 10.0f - keel::as<keel::f32>(i) * 2.0f);
+            gl.Viewport(0, 0, keel::as<GLsizei>(blurCapW[i]), keel::as<GLsizei>(blurCapH[i]));
+            applyLevelScissor(i, 10.0f - keel::as<keel::f32>(i) * 2.0f);
             gl.BindTexture(kGlTexture2D, srcTex);
-            gl.Uniform2f(kawaseDownLocHalfPx, 0.5f / keel::as<keel::f32>(srcW), 0.5f / keel::as<keel::f32>(srcH));
+            gl.Uniform2f(kawaseDownLocHalfPx, 0.5f / keel::as<keel::f32>(srcCapW), 0.5f / keel::as<keel::f32>(srcCapH));
+            setSourceUvClamp(kawaseDownLocUvClamp, srcCapW, srcCapH, srcActW, srcActH);
             gl.DrawArrays(kGlTriangles, 0, 3);
             srcTex = blurTex[i];
-            srcW = blurW[i];
-            srcH = blurH[i];
+            srcCapW = blurCapW[i];
+            srcCapH = blurCapH[i];
+            srcActW = keel::max(1.0f, keel::ceil(srcActW * 0.5f));
+            srcActH = keel::max(1.0f, keel::ceil(srcActH * 0.5f));
         }
 
         // 3. Dual-Kawase Upsample: blur[2] -> blur[1] -> blur[0]
@@ -2062,11 +2182,13 @@ struct GlEs3Canvas::Impl {
         gl.Uniform1f(kawaseUpLocOffset, offset);
         for (keel::usize i = kBlurLevels - 1u; i > 0u; --i) {
             const keel::usize dst = i - 1u;
+            const keel::f32 scaleI = 1.0f / keel::as<keel::f32>(1u << (i + 1u));
             gl.BindFramebuffer(kGlFramebuffer, blurFbo[dst]);
-            gl.Viewport(0, 0, keel::as<GLsizei>(blurW[dst]), keel::as<GLsizei>(blurH[dst]));
-            applyLevelScissor(blurW[dst], blurH[dst], 4.0f);
+            gl.Viewport(0, 0, keel::as<GLsizei>(blurCapW[dst]), keel::as<GLsizei>(blurCapH[dst]));
+            applyLevelScissor(dst, 4.0f);
             gl.BindTexture(kGlTexture2D, blurTex[i]);
-            gl.Uniform2f(kawaseUpLocHalfPx, 0.5f / keel::as<keel::f32>(blurW[i]), 0.5f / keel::as<keel::f32>(blurH[i]));
+            gl.Uniform2f(kawaseUpLocHalfPx, 0.5f / keel::as<keel::f32>(blurCapW[i]), 0.5f / keel::as<keel::f32>(blurCapH[i]));
+            setSourceUvClamp(kawaseUpLocUvClamp, blurCapW[i], blurCapH[i], keel::ceil(fbWf * scaleI), keel::ceil(fbHf * scaleI));
             gl.DrawArrays(kGlTriangles, 0, 3);
         }
 
@@ -2132,6 +2254,13 @@ struct GlEs3Canvas::Impl {
         gl.ActiveTexture(kGlTexture0);
         gl.BindTexture(kGlTexture2D, sceneTex);
         gl.Uniform1i(blitLocTex, 0);
+        if (blitLocUvScale >= 0) {
+            gl.Uniform2f(
+                blitLocUvScale,
+                keel::as<keel::f32>(fbWidth) / keel::max(1.0f, keel::as<keel::f32>(glassCapW)),
+                keel::as<keel::f32>(fbHeight) / keel::max(1.0f, keel::as<keel::f32>(glassCapH))
+            );
+        }
         gl.DrawArrays(kGlTriangles, 0, 3);
         gl.BindTexture(kGlTexture2D, 0u);
         gl.Enable(kGlBlend);
@@ -2482,6 +2611,7 @@ struct GlEs3Canvas::Impl {
             GLuint prog{0u};
             GLuint vao{0u};
             GLuint tex{0u};
+            bool blendEnabled{true};
             bool lcd{false};
             keel::u32 lcdRgb{0u};
             bool scissorKnown{false};
@@ -2521,14 +2651,32 @@ struct GlEs3Canvas::Impl {
                 scissorKnown = true;
             }
 
-            void SetBlend(bool wantLcd, keel::u32 wantRgb) noexcept {
-                if (wantLcd == lcd && (!wantLcd || wantRgb == lcdRgb)) return;
+            void SetBlend(bool wantLcd, keel::u32 wantRgb, bool wantEnable = true) noexcept {
+                if (!wantEnable) {
+                    if (blendEnabled) {
+                        impl.gl.Disable(kGlBlend);
+                        blendEnabled = false;
+                    }
+                    return;
+                }
+                const bool enabledNow = !blendEnabled;
+                if (enabledNow) {
+                    impl.gl.Enable(kGlBlend);
+                    blendEnabled = true;
+                }
+                if (!enabledNow && wantLcd == lcd && (!wantLcd || impl.dualSourceLcd || wantRgb == lcdRgb)) {
+                    return;
+                }
                 if (wantLcd) {
-                    const keel::f32 cr = keel::as<keel::f32>(wantRgb & 0xFFu) / 255.0f;
-                    const keel::f32 cg = keel::as<keel::f32>((wantRgb >> 8) & 0xFFu) / 255.0f;
-                    const keel::f32 cb = keel::as<keel::f32>((wantRgb >> 16) & 0xFFu) / 255.0f;
-                    impl.gl.BlendColor(cr, cg, cb, 1.0f);
-                    impl.gl.BlendFuncSeparate(kGlConstantColor, kGlOneMinusSrcColor, kGlOne, kGlOneMinusSrcAlpha);
+                    if (impl.dualSourceLcd) {
+                        impl.gl.BlendFuncSeparate(kGlOne, kGlOneMinusSrc1Color, kGlOne, kGlOneMinusSrc1Alpha);
+                    } else {
+                        const keel::f32 cr = keel::as<keel::f32>(wantRgb & 0xFFu) / 255.0f;
+                        const keel::f32 cg = keel::as<keel::f32>((wantRgb >> 8) & 0xFFu) / 255.0f;
+                        const keel::f32 cb = keel::as<keel::f32>((wantRgb >> 16) & 0xFFu) / 255.0f;
+                        impl.gl.BlendColor(cr, cg, cb, 1.0f);
+                        impl.gl.BlendFuncSeparate(kGlConstantColor, kGlOneMinusSrcColor, kGlOne, kGlOneMinusSrcAlpha);
+                    }
                 } else {
                     impl.gl.BlendFuncSeparate(kGlSrcAlpha, kGlOneMinusSrcAlpha, kGlOne, kGlOneMinusSrcAlpha);
                 }
@@ -2537,7 +2685,7 @@ struct GlEs3Canvas::Impl {
             }
 
             void ReplayRects(const DrawBatch& b) noexcept {
-                SetBlend(false, 0u);
+                SetBlend(false, 0u, !b.allOpaqueSharp);
                 if (prog != impl.rectProg) {
                     impl.gl.UseProgram(impl.rectProg);
                     impl.gl.Uniform2f(impl.rectUniformViewport, vpW, vpH);
@@ -2627,6 +2775,7 @@ struct GlEs3Canvas::Impl {
                     prog = 0u;
                     vao = 0u;
                     tex = 0u;
+                    blendEnabled = true;
                     lcd = false;
                     scissorKnown = false;
                     rectClipIdx = 0xFFFFu;
@@ -2642,6 +2791,13 @@ struct GlEs3Canvas::Impl {
                 if (prog != impl.glassProg) {
                     impl.gl.UseProgram(impl.glassProg);
                     impl.gl.Uniform2f(impl.glassLocViewport, vpW, vpH);
+                    if (impl.glassLocTexCap >= 0) {
+                        impl.gl.Uniform2f(
+                            impl.glassLocTexCap,
+                            keel::as<keel::f32>(impl.glassCapW),
+                            keel::as<keel::f32>(impl.glassCapH)
+                        );
+                    }
                     impl.gl.Uniform1i(impl.glassLocSceneTex, 0);
                     impl.gl.Uniform1i(impl.glassLocBlurTex, 1);
                     prog = impl.glassProg;
@@ -2827,6 +2983,8 @@ struct GlEs3Canvas::Impl {
         const keel::f32 pad = (q.radius > 0.0f || q.strokeW > 0.0f) ? 2.0f : 0.0f;
         const Rect qBounds(q.rx - pad, q.ry - pad, q.rw + pad * 2.0f, q.rh + pad * 2.0f);
         const keel::u16 clipIdx = EffectiveRoundedClipIdx(qBounds);
+        const bool isOpaqueSharp =
+            (clipIdx == 0u) && (q.radius <= 0.0f) && (q.strokeW <= 0.0f) && (q.fa >= 0.9999f);
         const keel::u32 qIdx = keel::as<keel::u32>(frameQuads.size());
         frameQuads.push_back(q);
 
@@ -2835,6 +2993,7 @@ struct GlEs3Canvas::Impl {
             if (last.kind == BatchKind::Rects &&
                 last.scissor == curScissor && last.roundedClipIdx == clipIdx) {
                 ++last.count;
+                last.allOpaqueSharp = last.allOpaqueSharp && isOpaqueSharp;
                 last.boundsPx = UnionRect(last.boundsPx, qBounds);
                 return;
             }
@@ -2846,6 +3005,7 @@ struct GlEs3Canvas::Impl {
             .count = 1u,
             .tex = 0u,
             .isLcd = false,
+            .allOpaqueSharp = isOpaqueSharp,
             .lcdRgbKey = 0u,
             .scissor = curScissor,
             .roundedClipIdx = clipIdx,
@@ -2875,7 +3035,7 @@ struct GlEs3Canvas::Impl {
         if (!drawBatches.empty()) {
             DrawBatch& last = drawBatches.back();
             const bool texCompat = (tex == 0u || last.tex == 0u || last.tex == tex);
-            const bool blendCompat = (last.isLcd == isLcd) && (!isLcd || last.lcdRgbKey == lcdRgbKey);
+            const bool blendCompat = (last.isLcd == isLcd) && (!isLcd || dualSourceLcd || last.lcdRgbKey == lcdRgbKey);
             if (last.kind == BatchKind::Quads && texCompat && blendCompat &&
                 last.scissor == curScissor && last.roundedClipIdx == clipIdx) {
                 if (last.tex == 0u && tex != 0u) {
@@ -3311,6 +3471,14 @@ void GlEs3Canvas::End() {
     m_impl->FlushAll();
     m_impl->PresentSceneFboToDefault();
     m_impl->usedGlassPrevFrame = m_impl->usedGlassThisFrame;
+    if (m_impl->usedGlassThisFrame) {
+        m_impl->glassUnusedStreak = 0u;
+    } else if (m_impl->sceneFbo != 0u) {
+        if (++m_impl->glassUnusedStreak >= Impl::kGlassIdleReleaseFrames) {
+            m_impl->ReleaseGlassFbos();
+            m_impl->glassUnusedStreak = 0u;
+        }
+    }
     m_impl->gl.Disable(kGlScissorTest);
     m_impl->EndTimerQuery();
 }

@@ -30,6 +30,8 @@ static constexpr EGLint kEglBlueSize = 0x3022;
 static constexpr EGLint kEglAlphaSize = 0x3021;
 static constexpr EGLint kEglStencilSize = 0x3026;
 static constexpr EGLint kEglNativeVisualId = 0x302E;
+static constexpr EGLint kEglSamples = 0x3031;
+static constexpr EGLint kEglSampleBuffers = 0x3032;
 static constexpr EGLint kEglSurfaceType = 0x3033;
 static constexpr EGLint kEglWindowBit = 0x0004;
 static constexpr EGLint kEglRenderableType = 0x3040;
@@ -148,7 +150,7 @@ bool LinuxEglContext::IsRuntimeAvailable() noexcept {
     return GetEglTable().valid;
 }
 
-bool LinuxEglContext::ChooseConfig(EGLint renderableBit, EGLint alphaBits, EGLConfig& outCfg) noexcept {
+bool LinuxEglContext::ChooseConfig(EGLint renderableBit, EGLint alphaBits, EGLint msaaSamples, EGLConfig& outCfg) noexcept {
     const EglDispatchTable& egl = GetEglTable();
     struct Profile {
         EGLint stencilBits;
@@ -160,25 +162,34 @@ bool LinuxEglContext::ChooseConfig(EGLint renderableBit, EGLint alphaBits, EGLCo
         {0, alphaBits},
         {0, (alphaBits == 0) ? 8 : 0}
     };
-    for (const Profile& prof : profiles) {
-        EGLint attribs[24]{};
-        keel::usize idx = 0u;
-        attribs[idx++] = kEglSurfaceType;    attribs[idx++] = kEglWindowBit;
-        attribs[idx++] = kEglRenderableType; attribs[idx++] = renderableBit;
-        attribs[idx++] = kEglRedSize;        attribs[idx++] = 8;
-        attribs[idx++] = kEglGreenSize;      attribs[idx++] = 8;
-        attribs[idx++] = kEglBlueSize;       attribs[idx++] = 8;
-        attribs[idx++] = kEglAlphaSize;      attribs[idx++] = prof.alpha;
-        if (prof.stencilBits > 0) {
-            attribs[idx++] = kEglStencilSize; attribs[idx++] = prof.stencilBits;
-        }
-        attribs[idx++] = kEglNone;
+    const EGLint samplePasses[2] = {(msaaSamples > 1) ? msaaSamples : 0, 0};
+    const keel::usize passCount = (msaaSamples > 1) ? 2u : 1u;
+    for (keel::usize sp = 0u; sp < passCount; ++sp) {
+        const EGLint wantSamples = samplePasses[sp];
+        for (const Profile& prof : profiles) {
+            EGLint attribs[28]{};
+            keel::usize idx = 0u;
+            attribs[idx++] = kEglSurfaceType;    attribs[idx++] = kEglWindowBit;
+            attribs[idx++] = kEglRenderableType; attribs[idx++] = renderableBit;
+            attribs[idx++] = kEglRedSize;        attribs[idx++] = 8;
+            attribs[idx++] = kEglGreenSize;      attribs[idx++] = 8;
+            attribs[idx++] = kEglBlueSize;       attribs[idx++] = 8;
+            attribs[idx++] = kEglAlphaSize;      attribs[idx++] = prof.alpha;
+            if (prof.stencilBits > 0) {
+                attribs[idx++] = kEglStencilSize; attribs[idx++] = prof.stencilBits;
+            }
+            if (wantSamples > 1) {
+                attribs[idx++] = kEglSampleBuffers; attribs[idx++] = 1;
+                attribs[idx++] = kEglSamples;       attribs[idx++] = wantSamples;
+            }
+            attribs[idx++] = kEglNone;
 
-        EGLConfig cfg = nullptr;
-        EGLint numConfigs = 0;
-        if (egl.ChooseConfig(m_eglDisplay, attribs, &cfg, 1, &numConfigs) == kEglTrue && numConfigs > 0 && cfg) {
-            outCfg = cfg;
-            return true;
+            EGLConfig cfg = nullptr;
+            EGLint numConfigs = 0;
+            if (egl.ChooseConfig(m_eglDisplay, attribs, &cfg, 1, &numConfigs) == kEglTrue && numConfigs > 0 && cfg) {
+                outCfg = cfg;
+                return true;
+            }
         }
     }
     return false;
@@ -188,7 +199,8 @@ bool LinuxEglContext::InitDisplayAndConfig(
     keel::u32 platformEnum,
     void* nativeDisplay,
     GraphicsApi requestedApi,
-    keel::i32 alphaBits
+    keel::i32 alphaBits,
+    keel::i32 msaaSamples
 ) noexcept {
     Destroy();
     const EglDispatchTable& egl = GetEglTable();
@@ -222,8 +234,8 @@ bool LinuxEglContext::InitDisplayAndConfig(
     m_eglConfig = nullptr;
 
     if (tryEs3First && egl.BindApi(kEglOpenGlEsApi) == kEglTrue) {
-        if (ChooseConfig(kEglOpenGlEs3Bit, alphaBits, m_eglConfig) ||
-            ChooseConfig(kEglOpenGlEs2Bit, alphaBits, m_eglConfig)) {
+        if (ChooseConfig(kEglOpenGlEs3Bit, alphaBits, msaaSamples, m_eglConfig) ||
+            ChooseConfig(kEglOpenGlEs2Bit, alphaBits, msaaSamples, m_eglConfig)) {
             m_boundEs = true;
         }
     }
@@ -234,7 +246,7 @@ bool LinuxEglContext::InitDisplayAndConfig(
             Destroy();
             return false;
         }
-        if (!ChooseConfig(kEglOpenGlBit, alphaBits, m_eglConfig)) {
+        if (!ChooseConfig(kEglOpenGlBit, alphaBits, msaaSamples, m_eglConfig)) {
             keel::eprintln("[LinuxEglContext] eglChooseConfig() failed");
             Destroy();
             return false;
@@ -363,8 +375,8 @@ GlProcAddressFn LinuxEglContext::GetProcAddressFn() const noexcept {
 
 LinuxEglContext::~LinuxEglContext() noexcept = default;
 bool LinuxEglContext::IsRuntimeAvailable() noexcept { return false; }
-bool LinuxEglContext::ChooseConfig(EGLint, EGLint, EGLConfig&) noexcept { return false; }
-bool LinuxEglContext::InitDisplayAndConfig(keel::u32, void*, GraphicsApi, keel::i32) noexcept { return false; }
+bool LinuxEglContext::ChooseConfig(EGLint, EGLint, EGLint, EGLConfig&) noexcept { return false; }
+bool LinuxEglContext::InitDisplayAndConfig(keel::u32, void*, GraphicsApi, keel::i32, keel::i32) noexcept { return false; }
 bool LinuxEglContext::CreateSurfaceAndContext(keel::usize, keel::i32) noexcept { return false; }
 void LinuxEglContext::Destroy() noexcept {}
 bool LinuxEglContext::MakeCurrent() noexcept { return false; }

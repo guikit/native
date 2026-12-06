@@ -56,6 +56,12 @@ bool IsPlatformCompiled(NativePlatform platform) noexcept {
 #else
             return false;
 #endif
+        case NativePlatform::Android:
+#if defined(GUIKIT_NATIVE_HAS_ANDROID) && GUIKIT_NATIVE_HAS_ANDROID
+            return true;
+#else
+            return false;
+#endif
     }
     return false;
 }
@@ -78,6 +84,8 @@ bool IsRendererCompiled(NativeRenderer renderer) noexcept {
 keel::StringRef GetBackendSummary() noexcept {
 #if defined(GUIKIT_NATIVE_HAS_EMSCRIPTEN) && GUIKIT_NATIVE_HAS_EMSCRIPTEN
     return "GuiKit Native Backend (Emscripten + WebGL 2.0)";
+#elif defined(GUIKIT_NATIVE_HAS_ANDROID) && GUIKIT_NATIVE_HAS_ANDROID
+    return "GuiKit Native Backend (Android NDK + EGL + OpenGL ES 3.0)";
 #elif defined(GUIKIT_NATIVE_HAS_WIN32) && GUIKIT_NATIVE_HAS_WIN32
     return "GuiKit Native Backend (Win32 + WGL + OpenGL 3.3 Core)";
 #elif (defined(GUIKIT_NATIVE_HAS_WAYLAND) && GUIKIT_NATIVE_HAS_WAYLAND) && (defined(GUIKIT_NATIVE_HAS_X11) && GUIKIT_NATIVE_HAS_X11)
@@ -123,7 +131,18 @@ keel::UniquePtr<IPlatformWindow> CreateEmscriptenPlatformWindow() {
 #endif
 }
 
+keel::UniquePtr<IPlatformWindow> CreateAndroidPlatformWindow() {
+#if defined(GUIKIT_NATIVE_HAS_ANDROID) && GUIKIT_NATIVE_HAS_ANDROID
+    return keel::make_unique<AndroidPlatformWindow>();
+#else
+    return nullptr;
+#endif
+}
+
 keel::UniquePtr<IPlatformWindow> CreateNativePlatformWindow(NativePlatform platform) {
+    if (platform == NativePlatform::Android) {
+        return CreateAndroidPlatformWindow();
+    }
     if (platform == NativePlatform::Emscripten) {
         return CreateEmscriptenPlatformWindow();
     }
@@ -137,6 +156,11 @@ keel::UniquePtr<IPlatformWindow> CreateNativePlatformWindow(NativePlatform platf
         return CreateX11PlatformWindow();
     }
     if (platform == NativePlatform::Auto) {
+#if defined(GUIKIT_NATIVE_HAS_ANDROID) && GUIKIT_NATIVE_HAS_ANDROID
+        if (AndroidPlatformWindow::IsRuntimeAvailable()) {
+            return keel::make_unique<AndroidPlatformWindow>();
+        }
+#endif
 #if defined(GUIKIT_NATIVE_HAS_EMSCRIPTEN) && GUIKIT_NATIVE_HAS_EMSCRIPTEN
         if (EmscriptenPlatformWindow::IsRuntimeAvailable()) {
             return keel::make_unique<EmscriptenPlatformWindow>();

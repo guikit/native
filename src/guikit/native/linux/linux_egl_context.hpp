@@ -29,7 +29,8 @@ public:
         keel::u32 platformEnum,
         void* nativeDisplay,
         GraphicsApi requestedApi,
-        keel::i32 alphaBits = 0
+        keel::i32 alphaBits = 0,
+        keel::i32 msaaSamples = 0
     ) noexcept;
 
     /// Creates the EGL window surface and context, binds them current, and applies `swapInterval`.
@@ -64,7 +65,7 @@ private:
     using EGLSurface = void*;
     using EGLint = keel::i32;
 
-    [[nodiscard]] bool ChooseConfig(EGLint renderableBit, EGLint alphaBits, EGLConfig& outCfg) noexcept;
+    [[nodiscard]] bool ChooseConfig(EGLint renderableBit, EGLint alphaBits, EGLint msaaSamples, EGLConfig& outCfg) noexcept;
 
     EGLDisplay m_eglDisplay{nullptr};
     EGLConfig m_eglConfig{nullptr};

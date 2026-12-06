@@ -34,6 +34,7 @@ else()
 endif()
 
 set(GUIKIT_NATIVE_SOURCES
+    src/guikit/native/android_platform_window.cpp
     src/guikit/native/emscripten_platform_window.cpp
     src/guikit/native/gl_es3_canvas.cpp
     src/guikit/native/wayland_platform_window.cpp
@@ -69,6 +70,13 @@ target_include_directories(guikit_native PUBLIC
 target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_ES3=1)
 if (EMSCRIPTEN)
     target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_EMSCRIPTEN=1)
+elseif (ANDROID)
+    target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_ANDROID=1)
+    target_link_libraries(guikit_native PRIVATE android EGL GLESv3 log)
+    target_link_options(guikit_native INTERFACE
+        "-Wl,-u,ANativeActivity_onCreate"
+        "-Wl,-z,max-page-size=16384"
+    )
 elseif (WIN32)
     target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_WIN32=1)
     target_link_libraries(guikit_native PRIVATE user32 gdi32 opengl32 shell32 ole32)
@@ -102,9 +110,11 @@ if (COMMAND keel_enforce_guidelines)
 endif()
 
 if (GUIKIT_NATIVE_BUILD_EXAMPLES AND NOT EMSCRIPTEN)
-    add_executable(guikit_native_minimal
-        examples/minimal/main.cpp
-    )
+    if (COMMAND guikit_add_app)
+        guikit_add_app(guikit_native_minimal examples/minimal/main.cpp)
+    else()
+        add_executable(guikit_native_minimal examples/minimal/main.cpp)
+    endif()
     target_link_libraries(guikit_native_minimal PRIVATE guikit::native)
     if (COMMAND guikit_enforce_guidelines)
         guikit_enforce_guidelines(guikit_native_minimal)

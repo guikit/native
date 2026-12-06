@@ -63,6 +63,11 @@ static constexpr GLenum kGlSrcAlpha = 0x0302u;
 static constexpr GLenum kGlOneMinusSrcAlpha = 0x0303u;
 static constexpr GLenum kGlConstantColor = 0x8001u;
 static constexpr GLenum kGlFuncAdd = 0x8006u;
+static constexpr GLenum kGlSrc1Alpha = 0x8589u;
+static constexpr GLenum kGlSrc1Color = 0x88F9u;
+static constexpr GLenum kGlOneMinusSrc1Color = 0x88FAu;
+static constexpr GLenum kGlOneMinusSrc1Alpha = 0x88FBu;
+static constexpr GLenum kGlMaxDualSourceDrawBuffers = 0x88FCu;
 
 static constexpr GLenum kGlFramebuffer = 0x8D40u;
 static constexpr GLenum kGlReadFramebuffer = 0x8CA8u;

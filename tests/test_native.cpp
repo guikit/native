@@ -1,6 +1,7 @@
 #include "guikit/native.hpp"
 #include "guikit/backend/vector_backend.hpp"
 #include "guikit/core/assets.hpp"
+#include "../src/guikit/native/android_keymap.hpp"
 #include "../src/guikit/native/scancode_keymap.hpp"
 #include "keel/keel.h"
 #include "keel/math.h"
@@ -44,6 +45,17 @@ int main() {
     static_assert(scancode_detail::MapPcSet1PrintableScanCode(0x1Fu) == Key::S);
     static_assert(scancode_detail::MapPcSet1PrintableScanCode(0x35u) == Key::Slash);
     static_assert(scancode_detail::MapPcSet1PrintableScanCode(0x1Au) == Key::LeftBracket);
+    static_assert(android_detail::MapAndroidKeyCode(android_detail::kKeycodeBack) == Key::Escape);
+    static_assert(android_detail::MapAndroidKeyCode(android_detail::kKeycodeA + 2) == Key::C);
+    static_assert(android_detail::MapAndroidKeyCode(android_detail::kKeycode0 + 7) == Key::Digit7);
+    static_assert(android_detail::MapAndroidKeyCode(android_detail::kKeycodeDel) == Key::Backspace);
+    static_assert(android_detail::MapAndroidKeyCode(android_detail::kKeycodeForwardDel) == Key::Delete);
+#if defined(__ANDROID__)
+    CHECK(IsPlatformCompiled(NativePlatform::Android));
+#else
+    CHECK(!IsPlatformCompiled(NativePlatform::Android));
+    CHECK(CreateAndroidPlatformWindow() == nullptr);
+#endif
 #if defined(__EMSCRIPTEN__)
     CHECK(IsPlatformCompiled(NativePlatform::Emscripten));
 #else
@@ -422,6 +434,23 @@ void main() {
                 ui.EndFrame(glCanvas);
                 nativeWin->SwapBuffers();
 
+                // Verify live Glass resize across sub-256px steps, capacity growth (>512px), and shrink hysteresis
+                for (keel::u32 step = 0u; step < 12u; ++step) {
+                    const keel::u32 rw = 300u + step * 17u;
+                    const keel::u32 rh = 260u + step * 13u;
+                    ui.BeginFrame({keel::as<keel::f32>(rw), keel::as<keel::f32>(rh)}, 1.0f);
+                    if (auto card = guikit::Card(ui, {.padding = Padding::All(10.0f), .surface = SurfaceRole::Raised})) {
+                        (void)guikit::Button(ui, {.text = "Resize Glass", .variant = UiVariant::Primary});
+                    }
+                    ui.EndFrame(glCanvas);
+                }
+                ui.BeginFrame({560.0f, 540.0f}, 1.0f);
+                if (auto card = guikit::Card(ui, {.padding = Padding::All(10.0f), .surface = SurfaceRole::Raised})) {
+                    (void)guikit::Button(ui, {.text = "Grow Glass Cap", .variant = UiVariant::Primary});
+                }
+                ui.EndFrame(glCanvas);
+                nativeWin->SwapBuffers();
+
                 // Luminous x Gradient (single-pass GPU gradient surfaces + borders, zero FBO)
                 ui.SetTheme(UiTheme::Build({
                     .base = ThemePreset::Dark,
@@ -516,6 +545,36 @@ void main() {
                 x11Win->SwapBuffers();
                 x11Win->Destroy();
                 keel::println("  -> Secondary X11 + EGL + XSync smoke test passed.");
+            }
+        }
+
+        // 5. Desktop OpenGL 3.3 Core + msaaSamples + dual-source multi-color LCD text batching smoke test
+        if (auto gl3Win = CreateNativePlatformWindow(NativePlatform::Auto)) {
+            Context gl3Ui;
+            PlatformWindowDesc gl3Desc{};
+            gl3Desc.title = "GuiKit Native GL3 DualSource & MSAA Smoke";
+            gl3Desc.width = 320;
+            gl3Desc.height = 200;
+            gl3Desc.vsync = false;
+            gl3Desc.msaaSamples = 4;
+            gl3Desc.graphicsApi = GraphicsApi::OpenGL3;
+            if (gl3Win->Create(gl3Desc, gl3Ui, {})) {
+                CHECK(gl3Win->MakeContextCurrent());
+                GlEs3Canvas gl3Canvas(gl3Win->GetGlProcAddressFn(), true);
+                CHECK(gl3Canvas.IsInitialized());
+                TextRenderSettings lcdCfg = gl3Canvas.GetTextRenderSettings();
+                lcdCfg.smoothing = FontSmoothing::SubpixelRGB;
+                gl3Canvas.SetTextRenderSettings(lcdCfg);
+                gl3Canvas.Begin(320, 200, 1.0f);
+                gl3Canvas.Clear(Color(16, 20, 28));
+                gl3Canvas.DrawRect(Rect(0.0f, 0.0f, 320.0f, 200.0f), Color(20, 26, 36));
+                gl3Canvas.DrawText("const", {12.0f, 24.0f}, 14.0f, Color(198, 120, 221));
+                gl3Canvas.DrawText("f32",   {68.0f, 24.0f}, 14.0f, Color(86, 182, 194));
+                gl3Canvas.DrawText("fps",   {108.0f, 24.0f}, 14.0f, Color(224, 108, 117));
+                gl3Canvas.DrawText("= 144;", {144.0f, 24.0f}, 14.0f, Color(152, 195, 121));
+                gl3Canvas.End();
+                gl3Win->SwapBuffers();
+                gl3Win->Destroy();
             }
         }
     }

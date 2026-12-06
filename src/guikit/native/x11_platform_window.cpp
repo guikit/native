@@ -1290,7 +1290,8 @@ bool X11PlatformWindow::Create(
                 linux_detail::LinuxEglContext::kPlatformX11Khr,
                 m_impl->display,
                 desc.graphicsApi,
-                /*alphaBits=*/0
+                /*alphaBits=*/0,
+                desc.msaaSamples
             )) {
             m_impl->DestroyAll();
             return false;

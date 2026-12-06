@@ -640,7 +640,7 @@ bool EmscriptenPlatformWindow::Create(
         attrs.alpha = EM_FALSE;
         attrs.depth = EM_FALSE;
         attrs.stencil = EM_TRUE;
-        attrs.antialias = EM_FALSE;
+        attrs.antialias = (desc.msaaSamples > 1) ? EM_TRUE : EM_FALSE;
         attrs.premultipliedAlpha = EM_FALSE;
         attrs.preserveDrawingBuffer = EM_FALSE;
         attrs.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;

@@ -1125,7 +1125,8 @@ bool WaylandPlatformWindow::Create(
                 linux_detail::LinuxEglContext::kPlatformWaylandKhr,
                 m_impl->display,
                 desc.graphicsApi,
-                /*alphaBits=*/0
+                /*alphaBits=*/0,
+                desc.msaaSamples
             )) {
             m_impl->DestroyAll();
             return false;

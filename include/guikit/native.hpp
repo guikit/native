@@ -1,11 +1,12 @@
 #pragma once
 
 // ==============================================================================
-// GuiKit Native Backend Module (X11 / Wayland / Win32 / Emscripten + GLES3 / GL3 / WebGL2)
+// GuiKit Native Backend Module (X11 / Wayland / Win32 / Android / Emscripten + GLES3 / GL3 / WebGL2)
 // Zero SDL3, Zero ThorVG — Built on guikit::core + optional guikit::text
 // ==============================================================================
 
 #include "guikit/core.hpp"
+#include "guikit/native/android_platform_window.hpp"
 #include "guikit/native/emscripten_platform_window.hpp"
 #include "guikit/native/gl_es3_canvas.hpp"
 #include "guikit/native/wayland_platform_window.hpp"
@@ -21,7 +22,8 @@ enum class NativePlatform : keel::u8 {
     X11 = 2,
     Wayland = 3,
     Win32 = 4,
-    Emscripten = 5
+    Emscripten = 5,
+    Android = 6
 };
 
 /// Native GPU/2D rendering backends supported by `guikit::native`.
@@ -51,6 +53,9 @@ enum class NativeRenderer : keel::u8 {
 
 /// Creates an Emscripten HTML5 Canvas + WebGL 2.0 `IPlatformWindow` instance (returns `nullptr` on non-WASM builds).
 [[nodiscard]] keel::UniquePtr<IPlatformWindow> CreateEmscriptenPlatformWindow();
+
+/// Creates an Android NDK `ANativeActivity` + EGL OpenGL ES 3.0 `IPlatformWindow` instance (returns `nullptr` on non-Android builds).
+[[nodiscard]] keel::UniquePtr<IPlatformWindow> CreateAndroidPlatformWindow();
 
 /// Creates a native `IPlatformWindow` matching `platform` (`Auto` probes runtime availability).
 [[nodiscard]] keel::UniquePtr<IPlatformWindow> CreateNativePlatformWindow(

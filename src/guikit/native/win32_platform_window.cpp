@@ -72,6 +72,8 @@ static constexpr keel::i32 kWglFullAccelerationArb      = 0x2027;
 static constexpr keel::i32 kWglTypeRgbaArb              = 0x202B;
 static constexpr keel::i32 kWglSwapMethodArb            = 0x2007;
 static constexpr keel::i32 kWglSwapCopyArb              = 0x2029;
+static constexpr keel::i32 kWglSampleBuffersArb         = 0x2041;
+static constexpr keel::i32 kWglSamplesArb               = 0x2042;
 static constexpr keel::i32 kWglContextMajorVersionArb   = 0x2091;
 static constexpr keel::i32 kWglContextMinorVersionArb   = 0x2092;
 static constexpr keel::i32 kWglContextProfileMaskArb    = 0x9126;
@@ -1091,7 +1093,7 @@ struct Win32PlatformWindow::Impl {
         }
     }
 
-    bool InitWgl() noexcept {
+    bool InitWgl(keel::i32 reqMsaaSamples = 0) noexcept {
         if (!hwnd) return false;
         (void)BootstrapWglExtensions();
 
@@ -1107,7 +1109,7 @@ struct Win32PlatformWindow::Impl {
                 keel::i32 stencilBits;
                 bool swapCopy;
             };
-            // Prefer WGL_SWAP_COPY_ARB (0 MSAA; UI uses analytical SDF AA): keeps DWM in stable
+            // Prefer WGL_SWAP_COPY_ARB when 0 MSAA (UI uses analytical SDF AA): keeps DWM in stable
             // Composed presentation (avoiding Win11 Independent Flip/MPO demotion stalls on resize)
             // and preserves backbuffer contents across swaps, with automatic fallback if unsupported.
             static constexpr PfProfile kProfiles[] = {
@@ -1116,29 +1118,41 @@ struct Win32PlatformWindow::Impl {
                 {0, true},
                 {0, false}
             };
-            for (const PfProfile& prof : kProfiles) {
-                int pfAttribs[24]{}; // keel-lint: ignore
-                keel::usize idx = 0u;
-                pfAttribs[idx++] = kWglDrawToWindowArb;  pfAttribs[idx++] = 1;
-                pfAttribs[idx++] = kWglSupportOpenGlArb; pfAttribs[idx++] = 1;
-                pfAttribs[idx++] = kWglDoubleBufferArb;  pfAttribs[idx++] = 1;
-                pfAttribs[idx++] = kWglAccelerationArb;  pfAttribs[idx++] = kWglFullAccelerationArb;
-                pfAttribs[idx++] = kWglPixelTypeArb;     pfAttribs[idx++] = kWglTypeRgbaArb;
-                pfAttribs[idx++] = kWglColorBitsArb;     pfAttribs[idx++] = 32;
-                pfAttribs[idx++] = kWglAlphaBitsArb;     pfAttribs[idx++] = 8;
-                if (prof.swapCopy) {
-                    pfAttribs[idx++] = kWglSwapMethodArb; pfAttribs[idx++] = kWglSwapCopyArb;
-                }
-                if (prof.stencilBits > 0) {
-                    pfAttribs[idx++] = kWglStencilBitsArb; pfAttribs[idx++] = prof.stencilBits;
-                }
-                pfAttribs[idx++] = 0;
+            const keel::i32 samplePasses[2] = {(reqMsaaSamples > 1) ? reqMsaaSamples : 0, 0};
+            const keel::usize passCount = (reqMsaaSamples > 1) ? 2u : 1u;
+            for (keel::usize sp = 0u; sp < passCount && pixelFormat == 0; ++sp) {
+                const keel::i32 wantSamples = samplePasses[sp];
+                for (const PfProfile& prof : kProfiles) {
+                    if (wantSamples > 1 && prof.swapCopy) {
+                        continue; // Multisampled WGL formats do not combine with WGL_SWAP_COPY_ARB
+                    }
+                    int pfAttribs[28]{}; // keel-lint: ignore
+                    keel::usize idx = 0u;
+                    pfAttribs[idx++] = kWglDrawToWindowArb;  pfAttribs[idx++] = 1;
+                    pfAttribs[idx++] = kWglSupportOpenGlArb; pfAttribs[idx++] = 1;
+                    pfAttribs[idx++] = kWglDoubleBufferArb;  pfAttribs[idx++] = 1;
+                    pfAttribs[idx++] = kWglAccelerationArb;  pfAttribs[idx++] = kWglFullAccelerationArb;
+                    pfAttribs[idx++] = kWglPixelTypeArb;     pfAttribs[idx++] = kWglTypeRgbaArb;
+                    pfAttribs[idx++] = kWglColorBitsArb;     pfAttribs[idx++] = 32;
+                    pfAttribs[idx++] = kWglAlphaBitsArb;     pfAttribs[idx++] = 8;
+                    if (prof.swapCopy) {
+                        pfAttribs[idx++] = kWglSwapMethodArb; pfAttribs[idx++] = kWglSwapCopyArb;
+                    }
+                    if (prof.stencilBits > 0) {
+                        pfAttribs[idx++] = kWglStencilBitsArb; pfAttribs[idx++] = prof.stencilBits;
+                    }
+                    if (wantSamples > 1) {
+                        pfAttribs[idx++] = kWglSampleBuffersArb; pfAttribs[idx++] = 1;
+                        pfAttribs[idx++] = kWglSamplesArb;       pfAttribs[idx++] = wantSamples;
+                    }
+                    pfAttribs[idx++] = 0;
 
-                int chosen = 0; // keel-lint: ignore
-                UINT numFormats = 0u;
-                if (wglChoosePixelFormatArb(hdc, pfAttribs, nullptr, 1u, &chosen, &numFormats) && numFormats > 0u) {
-                    pixelFormat = keel::as<keel::i32>(chosen);
-                    break;
+                    int chosen = 0; // keel-lint: ignore
+                    UINT numFormats = 0u;
+                    if (wglChoosePixelFormatArb(hdc, pfAttribs, nullptr, 1u, &chosen, &numFormats) && numFormats > 0u) {
+                        pixelFormat = keel::as<keel::i32>(chosen);
+                        break;
+                    }
                 }
             }
         }
@@ -1998,7 +2012,7 @@ bool Win32PlatformWindow::Create(
     }
 
     if (desc.graphicsApi != GraphicsApi::None) {
-        if (!m_impl->InitWgl()) {
+        if (!m_impl->InitWgl(desc.msaaSamples)) {
             m_impl->DestroyAll();
             return false;
         }
