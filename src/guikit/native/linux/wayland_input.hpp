@@ -2,8 +2,8 @@
 
 #include "guikit/backend/i_platform_window.hpp"
 #include "guikit/core/geometry.hpp"
-#include "guikit/core/input_types.hpp"
-#include "guikit/core/keymap.hpp"
+#include "guikit/input/input_types.hpp"
+#include "guikit/input/keymap.hpp"
 #include "keel/core.h"
 #include "wayland_protocols.hpp"
 

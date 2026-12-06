@@ -4,8 +4,8 @@
 #include "guikit/backend/text_compositor.hpp"
 #include "guikit/backend/vector_backend.hpp"
 #include "guikit/core/assets.hpp"
-#include "guikit/core/image_cache.hpp"
-#include "guikit/core/text_util.hpp"
+#include "guikit/graphics/image_cache.hpp"
+#include "guikit/text/text_util.hpp"
 #include "guikit/style/metrics.hpp"
 #if (defined(GUIKIT_HAS_TEXT_ENGINE) && GUIKIT_HAS_TEXT_ENGINE) || (defined(GUIKIT_HAS_FREETYPE) && GUIKIT_HAS_FREETYPE)
 #define GUIKIT_HAS_TEXT_RASTERIZER 1

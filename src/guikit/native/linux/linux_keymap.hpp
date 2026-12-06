@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../scancode_keymap.hpp"
-#include "guikit/core/keymap.hpp"
+#include "guikit/input/keymap.hpp"
 #include "keel/core.h"
 
 namespace guikit::native::linux_detail {
