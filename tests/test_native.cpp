@@ -350,6 +350,7 @@ void main() {
                 glCanvas.DrawTextStyled("Grayscale Linear", {20.0f, 260.0f}, 13.0f, Color(220, 230, 240), FontStyle::Italic, 0.0f);
 
                 CHECK(glCanvas.DrawImage("assets/guikit-icon-inter850-1024.png", Rect(20.0f, 100.0f, 48.0f, 48.0f), 8.0f, 255));
+                CHECK(glCanvas.DrawImageMask("assets/guikit-icon-inter850-1024.png", Rect(72.0f, 100.0f, 24.0f, 24.0f), Color(25, 35, 55, 255)));
                 CHECK(glCanvas.DrawPixels({samplePixels, 16u, 16u}, Rect(100.0f, 100.0f, 48.0f, 48.0f), 6.0f, 255));
 
                 // Exercise GPU Dual-Kawase backdrop blur + refractive Glass SDF shader (first frame blit + second frame FBO fast path)

@@ -350,14 +350,16 @@ void main() {
     }
 
     if (mode < 2.5) {
-        // Mode 2: RGBA texture / DrawPixels with optional rounded-rect SDF clip
+        // Mode 2: RGBA texture / DrawPixels / alpha-mask (v_Params.w > 0.5) with optional rounded-rect SDF clip
         vec4 texel = texture(u_Tex, v_Uv.xy);
         float mask = 1.0;
         if (radius > 0.0) {
             float d = sdRoundedBox(v_LocalPx, v_HalfSize, radius);
             mask = 1.0 - smoothstep(-0.65, 0.65, d);
         }
-        vec4 col = texel * v_Fill;
+        vec4 col = (v_Params.w > 0.5)
+            ? vec4(v_Fill.rgb, texel.a * v_Fill.a)
+            : (texel * v_Fill);
         col.a *= mask * clipCov;
         if (col.a <= 0.001) discard;
         emitQuadOut(col.rgb, col.a);
@@ -4399,6 +4401,35 @@ bool GlEs3Canvas::DrawImage(
         1.0f, 1.0f, 1.0f, opacity / 255.0f,
         0.0f, 0.0f, 0.0f, 0.0f,
         keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, 0.0f
+    }, img->texId);
+    return true;
+}
+
+bool GlEs3Canvas::DrawImageMask(
+    keel::StringRef source,
+    Rect destRect,
+    Color tint,
+    keel::f32 cornerRadius
+) {
+    if (!m_impl || !m_impl->initialized || source.empty() || tint.a == 0u ||
+        destRect.w <= 0.0f || destRect.h <= 0.0f) {
+        return false;
+    }
+
+    auto* img = m_impl->ResolveImage(source, /*requireTexture=*/true);
+    if (!img || !img->valid || img->texId == 0u) {
+        return false;
+    }
+    img->lastUsedFrame = m_impl->frameCounter;
+
+    const keel::f32 eff = m_impl->EffScale();
+    const Rect pr = m_impl->PxRect(destRect);
+    m_impl->PushQuad(QuadInstance{
+        pr.x, pr.y, pr.w, pr.h,
+        0.0f, 0.0f, 1.0f, 1.0f,
+        tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f, tint.a / 255.0f,
+        0.0f, 0.0f, 0.0f, 0.0f,
+        keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, 1.0f
     }, img->texId);
     return true;
 }
