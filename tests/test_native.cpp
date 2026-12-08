@@ -18,6 +18,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifdef DrawText
+#undef DrawText
+#endif
 #endif
 
 static keel::i32 g_failures = 0;

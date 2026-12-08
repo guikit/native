@@ -2128,18 +2128,18 @@ struct GlEs3Canvas::Impl {
         auto applyLevelScissor = [&](keel::usize lvlIdx, keel::f32 extraTexels) noexcept {
             const keel::u32 capW = blurCapW[lvlIdx];
             const keel::u32 capH = blurCapH[lvlIdx];
-            const keel::f32 scale = 1.0f / keel::as<keel::f32>(1u << (lvlIdx + 1u));
-            const GLint maxActW = keel::min(keel::as<GLint>(capW), keel::ceil_i32(fbWf * scale) + 2);
-            const GLint maxActH = keel::min(keel::as<GLint>(capH), keel::ceil_i32(fbHf * scale) + 2);
+            const keel::f32 lvlScale = 1.0f / keel::as<keel::f32>(1u << (lvlIdx + 1u));
+            const GLint maxActW = keel::min(keel::as<GLint>(capW), keel::ceil_i32(fbWf * lvlScale) + 2);
+            const GLint maxActH = keel::min(keel::as<GLint>(capH), keel::ceil_i32(fbHf * lvlScale) + 2);
             gl.Enable(kGlScissorTest);
             if (fullScreen) {
                 gl.Scissor(0, 0, keel::max(1, maxActW), keel::max(1, maxActH));
                 return;
             }
-            const GLint x0 = keel::max(0, keel::floor_i32(snapPx.x * scale - extraTexels));
-            const GLint x1 = keel::min(maxActW, keel::ceil_i32(snapPx.Right() * scale + extraTexels));
-            const GLint glY0 = keel::max(0, keel::floor_i32((fbHf - snapPx.Bottom()) * scale - extraTexels));
-            const GLint glY1 = keel::min(maxActH, keel::ceil_i32((fbHf - snapPx.y) * scale + extraTexels));
+            const GLint x0 = keel::max(0, keel::floor_i32(snapPx.x * lvlScale - extraTexels));
+            const GLint x1 = keel::min(maxActW, keel::ceil_i32(snapPx.Right() * lvlScale + extraTexels));
+            const GLint glY0 = keel::max(0, keel::floor_i32((fbHf - snapPx.Bottom()) * lvlScale - extraTexels));
+            const GLint glY1 = keel::min(maxActH, keel::ceil_i32((fbHf - snapPx.y) * lvlScale + extraTexels));
             gl.Scissor(x0, glY0, keel::max(1, x1 - x0), keel::max(1, glY1 - glY0));
         };
 
