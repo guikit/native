@@ -19,6 +19,7 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <imm.h>
 #ifdef IsMinimized
@@ -2638,6 +2639,38 @@ MessageBoxChoice Win32PlatformWindow::ShowMessageBox(const MessageBoxOptions& op
     }
 }
 
+bool Win32PlatformWindow::SupportsFileManagerReveal() const noexcept {
+    return true;
+}
+
+bool Win32PlatformWindow::RevealInFileManager(keel::StringRef path, bool selectItem) const noexcept {
+    if (path.empty()) {
+        return false;
+    }
+    keel::Array<wchar_t> wPath = Utf8ToWideZ(path);
+    for (keel::usize i = 0u; i < wPath.size(); ++i) {
+        if (wPath[i] == L'/') {
+            wPath[i] = L'\\';
+        }
+    }
+    if (selectItem) {
+        const HRESULT hrCo = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        PIDLIST_ABSOLUTE pidl = ::ILCreateFromPathW(wPath.data());
+        bool revealed = false;
+        if (pidl != nullptr) {
+            const HRESULT hr = ::SHOpenFolderAndSelectItems(pidl, 0u, nullptr, 0u);
+            ::ILFree(pidl);
+            revealed = SUCCEEDED(hr);
+        }
+        if (SUCCEEDED(hrCo)) {
+            ::CoUninitialize();
+        }
+        return revealed;
+    }
+    const HINSTANCE hInst = ::ShellExecuteW(nullptr, L"open", wPath.data(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<keel::isize>(hInst) > 32;
+}
+
 keel::StringRef Win32PlatformWindow::GetPlatformName() const noexcept {
     return "Win32 (WGL + OpenGL 3.3 Core)";
 }
@@ -2690,6 +2723,8 @@ void Win32PlatformWindow::StartSystemResize(WindowHitRegion) noexcept {}
 bool Win32PlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult Win32PlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice Win32PlatformWindow::ShowMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }
+bool Win32PlatformWindow::SupportsFileManagerReveal() const noexcept { return false; }
+bool Win32PlatformWindow::RevealInFileManager(keel::StringRef, bool) const noexcept { return false; }
 keel::StringRef Win32PlatformWindow::GetPlatformName() const noexcept { return "Win32 (Unavailable)"; }
 
 } // namespace guikit::native

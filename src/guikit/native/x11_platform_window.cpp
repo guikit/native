@@ -1767,6 +1767,14 @@ MessageBoxChoice X11PlatformWindow::ShowMessageBox(const MessageBoxOptions& opts
     return linux_detail::ShowLinuxMessageBox(opts);
 }
 
+bool X11PlatformWindow::SupportsFileManagerReveal() const noexcept {
+    return true;
+}
+
+bool X11PlatformWindow::RevealInFileManager(keel::StringRef path, bool selectItem) const noexcept {
+    return linux_detail::RevealLinuxInFileManager(path, selectItem);
+}
+
 keel::StringRef X11PlatformWindow::GetPlatformName() const noexcept {
     return "X11 + EGL";
 }
@@ -1812,6 +1820,8 @@ void X11PlatformWindow::StartSystemResize(WindowHitRegion) noexcept {}
 bool X11PlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult X11PlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice X11PlatformWindow::ShowMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }
+bool X11PlatformWindow::SupportsFileManagerReveal() const noexcept { return false; }
+bool X11PlatformWindow::RevealInFileManager(keel::StringRef, bool) const noexcept { return false; }
 keel::StringRef X11PlatformWindow::GetPlatformName() const noexcept { return "X11 (Unavailable)"; }
 
 #endif // GUIKIT_NATIVE_COMPILE_X11

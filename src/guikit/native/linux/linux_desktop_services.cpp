@@ -1,6 +1,7 @@
 #include "linux_desktop_services.hpp"
 
 #include "keel/array.h"
+#include "keel/fs.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <fcntl.h>
@@ -239,11 +240,22 @@ MessageBoxChoice ShowLinuxMessageBox(const MessageBoxOptions& opts) {
     return (opts.buttons == MessageBoxButtons::YesNo) ? MessageBoxChoice::No : MessageBoxChoice::Cancel;
 }
 
+bool RevealLinuxInFileManager(keel::StringRef path, bool selectItem) noexcept {
+    if (path.empty()) {
+        return false;
+    }
+    const keel::StringRef target = selectItem ? keel::path_dirname(path) : path;
+    const keel::StringRef eff = target.empty() ? path : target;
+    OpenLinuxUrl(eff);
+    return true;
+}
+
 #else
 
 void OpenLinuxUrl(keel::StringRef) noexcept {}
 FileDialogResult ShowLinuxFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice ShowLinuxMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }
+bool RevealLinuxInFileManager(keel::StringRef, bool) noexcept { return false; }
 
 #endif
 

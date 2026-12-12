@@ -69,6 +69,8 @@ public:
     [[nodiscard]] bool SupportsFileDialogs() const noexcept override;
     FileDialogResult ShowFileDialog(const FileDialogOptions& opts) override;
     MessageBoxChoice ShowMessageBox(const MessageBoxOptions& opts) override;
+    [[nodiscard]] bool SupportsFileManagerReveal() const noexcept override;
+    bool RevealInFileManager(keel::StringRef path, bool selectItem = true) const noexcept override;
 
     [[nodiscard]] keel::StringRef GetPlatformName() const noexcept override;
 

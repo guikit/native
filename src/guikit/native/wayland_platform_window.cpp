@@ -1562,6 +1562,14 @@ MessageBoxChoice WaylandPlatformWindow::ShowMessageBox(const MessageBoxOptions& 
     return linux_detail::ShowLinuxMessageBox(opts);
 }
 
+bool WaylandPlatformWindow::SupportsFileManagerReveal() const noexcept {
+    return true;
+}
+
+bool WaylandPlatformWindow::RevealInFileManager(keel::StringRef path, bool selectItem) const noexcept {
+    return linux_detail::RevealLinuxInFileManager(path, selectItem);
+}
+
 keel::StringRef WaylandPlatformWindow::GetPlatformName() const noexcept {
     return "Wayland + EGL";
 }
@@ -1609,6 +1617,8 @@ void WaylandPlatformWindow::StartSystemResize(WindowHitRegion) noexcept {}
 bool WaylandPlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult WaylandPlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice WaylandPlatformWindow::ShowMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }
+bool WaylandPlatformWindow::SupportsFileManagerReveal() const noexcept { return false; }
+bool WaylandPlatformWindow::RevealInFileManager(keel::StringRef, bool) const noexcept { return false; }
 keel::StringRef WaylandPlatformWindow::GetPlatformName() const noexcept { return "Wayland (Unavailable)"; }
 
 #endif // GUIKIT_NATIVE_COMPILE_WAYLAND

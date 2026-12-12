@@ -14,4 +14,7 @@ void OpenLinuxUrl(keel::StringRef url) noexcept;
 /// Opens a native Linux modal message box via `zenity`.
 [[nodiscard]] MessageBoxChoice ShowLinuxMessageBox(const MessageBoxOptions& opts);
 
+/// Opens the desktop file manager on `path` (or its parent folder when `selectItem` is true).
+bool RevealLinuxInFileManager(keel::StringRef path, bool selectItem) noexcept;
+
 } // namespace guikit::native::linux_detail
