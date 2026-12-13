@@ -297,7 +297,7 @@ void WaylandInput::ApplyCurrentCursor() noexcept {
         hideArgs[3].i = 0;
         m_host.wl->MarshalVoid(m_pointer, kWlPointerSetCursor, hideArgs);
         if (m_host.display) {
-            (void)m_host.wl->DisplayFlush(m_host.display);
+            keel::discard(m_host.wl->DisplayFlush(m_host.display));
         }
         return;
     }
@@ -311,7 +311,7 @@ void WaylandInput::ApplyCurrentCursor() noexcept {
         args[1].u = shape;
         m_host.wl->MarshalVoid(m_cursorShapeDev, kWpCursorShapeDevSetShape, args);
         if (m_host.display) {
-            (void)m_host.wl->DisplayFlush(m_host.display);
+            keel::discard(m_host.wl->DisplayFlush(m_host.display));
         }
         return;
     }
@@ -376,7 +376,7 @@ void WaylandInput::ApplyCurrentCursor() noexcept {
     setCurArgs[3].i = keel::as<keel::i32>(img->hotspot_y) / curScale;
     m_host.wl->MarshalVoid(m_pointer, kWlPointerSetCursor, setCurArgs);
     if (m_host.display) {
-        (void)m_host.wl->DisplayFlush(m_host.display);
+        keel::discard(m_host.wl->DisplayFlush(m_host.display));
     }
 }
 
@@ -689,7 +689,7 @@ void WaylandInput::OnKeyboardKeymap(void* data, wl_keyboard*, keel::u32 format, 
         XkbApi::kKeymapFormatTextV1,
         XkbApi::kKeymapCompileNoFlags
     );
-    (void)::munmap(mapped, keel::as<keel::usize>(size));
+    keel::discard(::munmap(mapped, keel::as<keel::usize>(size)));
     if (!km) return;
 
     xkb_state* st = self->m_xkb.StateNew(km);
@@ -771,7 +771,7 @@ void WaylandInput::OnKeyboardModifiers(
     if (!self) return;
     self->m_lastInputSerial = serial;
     if (self->m_xkbState) {
-        (void)self->m_xkb.StateUpdateMask(self->m_xkbState, depressed, latched, locked, 0u, 0u, group);
+        keel::discard(self->m_xkb.StateUpdateMask(self->m_xkbState, depressed, latched, locked, 0u, 0u, group));
         self->m_keyMods.shift = self->m_xkb.StateModNameIsActive(self->m_xkbState, "Shift", XkbApi::kStateModsEffective) > 0;
         self->m_keyMods.ctrl = self->m_xkb.StateModNameIsActive(self->m_xkbState, "Control", XkbApi::kStateModsEffective) > 0;
         self->m_keyMods.alt = self->m_xkb.StateModNameIsActive(self->m_xkbState, "Mod1", XkbApi::kStateModsEffective) > 0;

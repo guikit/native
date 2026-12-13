@@ -45,11 +45,11 @@ ExecCaptureResult RunExternalDialogCommand(const keel::Array<keel::String>& args
     }
     if (pid == 0) {
         ::close(pipeFds[0]);
-        (void)::dup2(pipeFds[1], STDOUT_FILENO);
+        keel::discard(::dup2(pipeFds[1], STDOUT_FILENO));
         ::close(pipeFds[1]);
         const int devNull = ::open("/dev/null", O_WRONLY | O_CLOEXEC); // keel-lint: ignore
         if (devNull >= 0) {
-            (void)::dup2(devNull, STDERR_FILENO);
+            keel::discard(::dup2(devNull, STDERR_FILENO));
             ::close(devNull);
         }
         ::execvp(argv[0], argv.data());
@@ -66,7 +66,7 @@ ExecCaptureResult RunExternalDialogCommand(const keel::Array<keel::String>& args
     ::close(pipeFds[0]);
 
     int status = 0; // keel-lint: ignore
-    (void)::waitpid(pid, &status, 0);
+    keel::discard(::waitpid(pid, &status, 0));
     if (WIFEXITED(status)) {
         res.exitCode = WEXITSTATUS(status);
         res.launched = (res.exitCode != 127);
@@ -103,7 +103,7 @@ void OpenLinuxUrl(keel::StringRef url) noexcept {
     }
     if (mid > 0) {
         int status = 0; // keel-lint: ignore
-        (void)::waitpid(mid, &status, 0);
+        keel::discard(::waitpid(mid, &status, 0));
     }
 }
 

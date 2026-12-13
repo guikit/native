@@ -18,7 +18,7 @@ namespace {
 void EnsureSigPipeIgnored() noexcept {
     static bool s_checked = false;
     if (!s_checked) {
-        (void)keel::os_signal_ignore(keel::OsSignal::Pipe);
+        keel::discard(keel::os_signal_ignore(keel::OsSignal::Pipe));
         s_checked = true;
     }
 }
@@ -158,7 +158,7 @@ void WaylandClipboard::SetText(keel::StringRef text, keel::u32 inputSerial) {
     selArgs[0].o = reinterpret_cast<wl_object*>(m_ourDataSource);
     selArgs[1].u = inputSerial;
     m_wl->MarshalVoid(m_dataDevice, kWlDataDeviceSetSelection, selArgs);
-    (void)m_wl->DisplayFlush(m_display);
+    keel::discard(m_wl->DisplayFlush(m_display));
 }
 
 keel::String WaylandClipboard::GetText() {
@@ -179,7 +179,7 @@ keel::String WaylandClipboard::GetText() {
     recvArgs[1].h = pipeFds[1];
     m_wl->MarshalVoid(m_selectionOffer, kWlDataOfferReceive, recvArgs);
     ::close(pipeFds[1]);
-    (void)m_wl->DisplayFlush(m_display);
+    keel::discard(m_wl->DisplayFlush(m_display));
 
     keel::String result{};
     const keel::u64 deadlineMs = keel::monotonic_ms() + 150u;
@@ -269,7 +269,7 @@ void WaylandClipboard::OnDataSourceSend(void* data, wl_data_source*, const char*
     if (self && !self->m_clipboardText.empty()) {
         const keel::i32 fl = ::fcntl(fd, F_GETFL, 0);
         if (fl >= 0) {
-            (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+            keel::discard(::fcntl(fd, F_SETFL, fl | O_NONBLOCK));
         }
         const char* ptr = self->m_clipboardText.c_str();
         keel::usize remaining = self->m_clipboardText.size();

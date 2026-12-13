@@ -154,9 +154,9 @@ void* WglProcLoaderThunk(const char* name) noexcept {
         return out;
     }
     out.resize(keel::as<keel::usize>(req) + 1u, L'\0');
-    (void)::MultiByteToWideChar(
+    keel::discard(::MultiByteToWideChar(
         CP_UTF8, 0, utf8.data(), keel::as<keel::i32>(utf8.size()), out.data(), req
-    );
+    ));
     out[keel::as<keel::usize>(req)] = L'\0';
     return out;
 }
@@ -214,7 +214,7 @@ void EnableBestProcessDpiAwareness() noexcept {
             ::GetProcAddress(user32, "SetProcessDPIAware")
         );
         if (setLegacy) {
-            (void)setLegacy();
+            keel::discard(setLegacy());
         }
     }
 }
@@ -269,7 +269,7 @@ void AdjustOuterRectForDpi(RECT& rc, DWORD style, DWORD exStyle, UINT dpi) noexc
         }
     }
     if (!adjusted) {
-        (void)::AdjustWindowRectEx(&rc, style, FALSE, exStyle);
+        keel::discard(::AdjustWindowRectEx(&rc, style, FALSE, exStyle));
     }
 }
 
@@ -378,7 +378,7 @@ void ApplyDwmDarkTitlebar(HWND hwnd) noexcept {
             const BOOL enableDark = TRUE;
             // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Win10 20H1+/Win11), 19 (Win10 1903/1909)
             if (FAILED(setAttr(hwnd, 20u, &enableDark, sizeof(enableDark)))) {
-                (void)setAttr(hwnd, 19u, &enableDark, sizeof(enableDark));
+                keel::discard(setAttr(hwnd, 19u, &enableDark, sizeof(enableDark)));
             }
         }
     }
@@ -743,12 +743,12 @@ struct Win32PlatformWindow::Impl {
         HICON newSmall = CreateDownsampledWin32Icon(pixels.Data(), srcW, srcH, srcStride, 32u);
         if (newBig) {
             ::SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(newBig));
-            if (iconBig) (void)::DestroyIcon(iconBig);
+            if (iconBig) keel::discard(::DestroyIcon(iconBig));
             iconBig = newBig;
         }
         if (newSmall) {
             ::SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(newSmall));
-            if (iconSmall) (void)::DestroyIcon(iconSmall);
+            if (iconSmall) keel::discard(::DestroyIcon(iconSmall));
             iconSmall = newSmall;
         }
     }
@@ -759,29 +759,29 @@ struct Win32PlatformWindow::Impl {
             ::KillTimer(hwnd, kLiveResizeTimerId);
         }
         if (hglrc) {
-            (void)::wglMakeCurrent(nullptr, nullptr);
-            (void)::wglDeleteContext(hglrc);
+            keel::discard(::wglMakeCurrent(nullptr, nullptr));
+            keel::discard(::wglDeleteContext(hglrc));
             hglrc = nullptr;
         }
         if (hdc && hwnd) {
-            (void)::ReleaseDC(hwnd, hdc);
+            keel::discard(::ReleaseDC(hwnd, hdc));
             hdc = nullptr;
         }
         if (hwnd) {
             ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            (void)::DestroyWindow(hwnd);
+            keel::discard(::DestroyWindow(hwnd));
             hwnd = nullptr;
         }
         if (wakeEvent) {
-            (void)::CloseHandle(wakeEvent);
+            keel::discard(::CloseHandle(wakeEvent));
             wakeEvent = nullptr;
         }
         if (iconBig) {
-            (void)::DestroyIcon(iconBig);
+            keel::discard(::DestroyIcon(iconBig));
             iconBig = nullptr;
         }
         if (iconSmall) {
-            (void)::DestroyIcon(iconSmall);
+            keel::discard(::DestroyIcon(iconSmall));
             iconSmall = nullptr;
         }
         ui = nullptr;
@@ -871,7 +871,7 @@ struct Win32PlatformWindow::Impl {
     void UpdateLiveResizePacing(HWND hWnd, bool startTimer) noexcept {
         liveResizePeriodNs = 16666667u;
         keel::u64 dummyVBlank = 0u;
-        (void)QueryDwmVBlank(dummyVBlank, &liveResizePeriodNs);
+        keel::discard(QueryDwmVBlank(dummyVBlank, &liveResizePeriodNs));
         if (startTimer && hWnd && ui && ui->IsLiveResizeEnabled()) {
             // Half-VBlank fallback timer flushes deferred resize frames & active animations
             // right on the next DWM VBlank while doing zero work when idle/moving.
@@ -928,7 +928,7 @@ struct Win32PlatformWindow::Impl {
         }
 
         keel::u64 preVBlank = 0u;
-        (void)QueryDwmVBlank(preVBlank);
+        keel::discard(QueryDwmVBlank(preVBlank));
 
         const keel::u64 frameStartNs = keel::monotonic_ns();
         liveResizeDirty = false;
@@ -955,7 +955,7 @@ struct Win32PlatformWindow::Impl {
                     dwmPacingActive = false;
                     if (vsync && wglSwapIntervalExt && hglrc &&
                         (::wglGetCurrentContext() == hglrc || ::wglMakeCurrent(hdc, hglrc))) {
-                        (void)wglSwapIntervalExt(1);
+                        keel::discard(wglSwapIntervalExt(1));
                     }
                 }
             }
@@ -1004,7 +1004,7 @@ struct Win32PlatformWindow::Impl {
             cf.dwStyle = CFS_POINT;
             cf.ptCurrentPos.x = x;
             cf.ptCurrentPos.y = y;
-            (void)immSetCompositionWindow(himc, &cf);
+            keel::discard(immSetCompositionWindow(himc, &cf));
         }
         if (immSetCandidateWindow) {
             CANDIDATEFORM cand{};
@@ -1012,9 +1012,9 @@ struct Win32PlatformWindow::Impl {
             cand.dwStyle = CFS_CANDIDATEPOS;
             cand.ptCurrentPos.x = x;
             cand.ptCurrentPos.y = bottom;
-            (void)immSetCandidateWindow(himc, &cand);
+            keel::discard(immSetCandidateWindow(himc, &cand));
         }
-        (void)immReleaseContext(hwnd, himc);
+        keel::discard(immReleaseContext(hwnd, himc));
     }
 
     bool BootstrapWglExtensions() noexcept {
@@ -1025,7 +1025,7 @@ struct Win32PlatformWindow::Impl {
         dummyCls.hInstance = hInstance;
         dummyCls.lpszClassName = kDummyClassName;
         if (!::GetClassInfoExW(hInstance, kDummyClassName, &dummyCls)) {
-            (void)::RegisterClassExW(&dummyCls);
+            keel::discard(::RegisterClassExW(&dummyCls));
         }
 
         HWND dummyHwnd = ::CreateWindowExW(
@@ -1065,9 +1065,9 @@ struct Win32PlatformWindow::Impl {
                     wglSwapIntervalExt = CastWin32Proc<PfnWglSwapIntervalExt>(
                         ::wglGetProcAddress("wglSwapIntervalEXT")
                     );
-                    (void)::wglMakeCurrent(nullptr, nullptr);
+                    keel::discard(::wglMakeCurrent(nullptr, nullptr));
                 }
-                (void)::wglDeleteContext(dummyRc);
+                keel::discard(::wglDeleteContext(dummyRc));
             }
         }
 
@@ -1085,18 +1085,18 @@ struct Win32PlatformWindow::Impl {
             // avoids double-vblank halving (30 FPS) and prevents driver stalls inside EndFrame().
             dwmPacingActive = true;
             if (wglSwapIntervalExt) {
-                (void)wglSwapIntervalExt(0);
+                keel::discard(wglSwapIntervalExt(0));
             }
             return;
         }
         if (wglSwapIntervalExt) {
-            (void)wglSwapIntervalExt(vsync ? 1 : 0);
+            keel::discard(wglSwapIntervalExt(vsync ? 1 : 0));
         }
     }
 
     bool InitWgl(keel::i32 reqMsaaSamples = 0) noexcept {
         if (!hwnd) return false;
-        (void)BootstrapWglExtensions();
+        keel::discard(BootstrapWglExtensions());
 
         hdc = ::GetDC(hwnd);
         if (!hdc) {
@@ -1171,7 +1171,7 @@ struct Win32PlatformWindow::Impl {
         if (pixelFormat == 0) {
             pixelFormat = ::ChoosePixelFormat(hdc, &pfd);
         } else {
-            (void)::DescribePixelFormat(hdc, pixelFormat, sizeof(pfd), &pfd);
+            keel::discard(::DescribePixelFormat(hdc, pixelFormat, sizeof(pfd), &pfd));
         }
         if (pixelFormat == 0 || !::SetPixelFormat(hdc, pixelFormat, &pfd)) {
             keel::eprintln("[Win32PlatformWindow] SetPixelFormat() failed");
@@ -1471,7 +1471,7 @@ struct Win32PlatformWindow::Impl {
             case WM_PAINT: {
                 // Validate without BeginPaint/EndPaint so GDI never acquires/syncs a paint DC
                 // against the active CS_OWNDC OpenGL swapchain during resize.
-                (void)::ValidateRect(hWnd, nullptr);
+                keel::discard(::ValidateRect(hWnd, nullptr));
                 if (inSizeMove) {
                     if (liveResizeDirty && !liveResizeRenderPosted) {
                         TryRenderLiveResizeFrame(/*requireDirty=*/true);
@@ -1715,7 +1715,7 @@ struct Win32PlatformWindow::Impl {
                             if (byteLen > 0) {
                                 const keel::usize wcharCount = keel::as<keel::usize>(byteLen) / sizeof(wchar_t);
                                 keel::Array<wchar_t> buf(wcharCount, L'\0');
-                                (void)immGetCompositionStringW(himc, GCS_COMPSTR, buf.data(), keel::as<DWORD>(byteLen));
+                                keel::discard(immGetCompositionStringW(himc, GCS_COMPSTR, buf.data(), keel::as<DWORD>(byteLen)));
                                 const keel::String utf8 = WideToUtf8(buf.data(), keel::as<keel::i32>(wcharCount));
                                 const LONG cursorPos = immGetCompositionStringW(himc, GCS_CURSORPOS, nullptr, 0u);
                                 const keel::i32 cursorChars = (cursorPos >= 0) ? keel::as<keel::i32>(cursorPos) : keel::as<keel::i32>(wcharCount);
@@ -1723,7 +1723,7 @@ struct Win32PlatformWindow::Impl {
                             } else {
                                 ui->OnTextCompositionEnd();
                             }
-                            (void)immReleaseContext(hWnd, himc);
+                            keel::discard(immReleaseContext(hWnd, himc));
                         }
                     }
                 }
@@ -1740,7 +1740,7 @@ struct Win32PlatformWindow::Impl {
                 HDROP hDrop = reinterpret_cast<HDROP>(wParam);
                 if (hDrop && ui) {
                     POINT pt{};
-                    (void)::DragQueryPoint(hDrop, &pt);
+                    keel::discard(::DragQueryPoint(hDrop, &pt));
                     const UINT count = ::DragQueryFileW(hDrop, 0xFFFFFFFFu, nullptr, 0u);
                     keel::Array<keel::String> ownedPaths;
                     keel::Array<keel::StringRef> pathRefs;
@@ -1932,7 +1932,7 @@ bool Win32PlatformWindow::Create(
         m_impl->EnsureDwmLoaded();
         if (m_impl->dwmExtendFrameIntoClientArea) {
             const Win32DwmMargins margins{0, 0, 0, 1};
-            (void)m_impl->dwmExtendFrameIntoClientArea(m_impl->hwnd, &margins);
+            keel::discard(m_impl->dwmExtendFrameIntoClientArea(m_impl->hwnd, &margins));
         }
     }
 
@@ -1981,7 +1981,7 @@ bool Win32PlatformWindow::Create(
             targetOuterW,
             targetOuterH
         );
-        (void)::SetWindowPos(
+        keel::discard(::SetWindowPos(
             m_impl->hwnd,
             nullptr,
             targetX,
@@ -1989,7 +1989,7 @@ bool Win32PlatformWindow::Create(
             targetOuterW,
             targetOuterH,
             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
-        );
+        ));
     }
 
     ::DragAcceptFiles(m_impl->hwnd, TRUE);
@@ -2035,8 +2035,8 @@ bool Win32PlatformWindow::Create(
     if (!::IsWindowVisible(m_impl->hwnd) || ::IsIconic(m_impl->hwnd)) {
         ::ShowWindow(m_impl->hwnd, showCmd);
     }
-    (void)::BringWindowToTop(m_impl->hwnd);
-    (void)::SetForegroundWindow(m_impl->hwnd);
+    keel::discard(::BringWindowToTop(m_impl->hwnd));
+    keel::discard(::SetForegroundWindow(m_impl->hwnd));
     ::UpdateWindow(m_impl->hwnd);
     m_impl->minimized = (::IsIconic(m_impl->hwnd) != FALSE);
 
@@ -2084,9 +2084,9 @@ bool Win32PlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32 s
     if (shouldSleep) {
         const DWORD waitMs = (sleepTimeoutMs < 0) ? INFINITE : keel::as<DWORD>(sleepTimeoutMs);
         if (m_impl->wakeEvent) {
-            (void)::MsgWaitForMultipleObjects(1u, &m_impl->wakeEvent, FALSE, waitMs, QS_ALLINPUT);
+            keel::discard(::MsgWaitForMultipleObjects(1u, &m_impl->wakeEvent, FALSE, waitMs, QS_ALLINPUT));
         } else {
-            (void)::MsgWaitForMultipleObjects(0u, nullptr, FALSE, waitMs, QS_ALLINPUT);
+            keel::discard(::MsgWaitForMultipleObjects(0u, nullptr, FALSE, waitMs, QS_ALLINPUT));
         }
 
         while (::PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE)) {
@@ -2107,7 +2107,7 @@ bool Win32PlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32 s
 
 void Win32PlatformWindow::WakeUp() noexcept {
     if (m_impl && m_impl->wakeEvent) {
-        (void)::SetEvent(m_impl->wakeEvent);
+        keel::discard(::SetEvent(m_impl->wakeEvent));
     }
 }
 
@@ -2126,7 +2126,7 @@ void Win32PlatformWindow::SwapBuffers() noexcept {
         if (m_impl->liveResizeFrame && m_impl->glFinishFn) {
             m_impl->glFinishFn();
         }
-        (void)::SwapBuffers(m_impl->hdc);
+        keel::discard(::SwapBuffers(m_impl->hdc));
     }
 }
 
@@ -2139,8 +2139,8 @@ void Win32PlatformWindow::WaitForVBlank() noexcept {
             // DWM composition became unavailable (e.g. RDP/headless transition): fall back to WGL swap interval
             m_impl->dwmPacingActive = false;
             if (m_impl->wglSwapIntervalExt) {
-                (void)MakeContextCurrent();
-                (void)m_impl->wglSwapIntervalExt(1);
+                keel::discard(MakeContextCurrent());
+                keel::discard(m_impl->wglSwapIntervalExt(1));
             }
         }
     }
@@ -2182,7 +2182,7 @@ void Win32PlatformWindow::SetVsyncEnabled(bool enabled) noexcept {
     if (!m_impl) return;
     m_impl->vsync = enabled;
     if (m_impl->hglrc) {
-        (void)MakeContextCurrent();
+        keel::discard(MakeContextCurrent());
         m_impl->ApplySwapInterval();
     }
 }
@@ -2217,13 +2217,13 @@ void Win32PlatformWindow::SetTextInputActive(bool active, Rect caretRectPx) noex
 void Win32PlatformWindow::OpenUrl(keel::StringRef url) const noexcept {
     if (url.empty()) return;
     const keel::Array<wchar_t> wideUrl = Utf8ToWideZ(url);
-    (void)::ShellExecuteW(nullptr, L"open", wideUrl.data(), nullptr, nullptr, SW_SHOWNORMAL);
+    keel::discard(::ShellExecuteW(nullptr, L"open", wideUrl.data(), nullptr, nullptr, SW_SHOWNORMAL));
 }
 
 void Win32PlatformWindow::SetTitle(keel::StringRef title) noexcept {
     if (!m_impl || !m_impl->hwnd) return;
     const keel::Array<wchar_t> wideTitle = Utf8ToWideZ(title);
-    (void)::SetWindowTextW(m_impl->hwnd, wideTitle.data());
+    keel::discard(::SetWindowTextW(m_impl->hwnd, wideTitle.data()));
 }
 
 void Win32PlatformWindow::SetWindowIcon(PixelRef pixels) noexcept {
@@ -2234,25 +2234,25 @@ void Win32PlatformWindow::SetWindowIcon(PixelRef pixels) noexcept {
 
 void Win32PlatformWindow::Minimize() noexcept {
     if (m_impl && m_impl->hwnd) {
-        (void)::ShowWindow(m_impl->hwnd, SW_MINIMIZE);
+        keel::discard(::ShowWindow(m_impl->hwnd, SW_MINIMIZE));
     }
 }
 
 void Win32PlatformWindow::Maximize() noexcept {
     if (m_impl && m_impl->hwnd) {
-        (void)::ShowWindow(m_impl->hwnd, SW_MAXIMIZE);
+        keel::discard(::ShowWindow(m_impl->hwnd, SW_MAXIMIZE));
     }
 }
 
 void Win32PlatformWindow::Restore() noexcept {
     if (m_impl && m_impl->hwnd) {
-        (void)::ShowWindow(m_impl->hwnd, SW_RESTORE);
+        keel::discard(::ShowWindow(m_impl->hwnd, SW_RESTORE));
     }
 }
 
 void Win32PlatformWindow::RequestClose() noexcept {
     if (m_impl && m_impl->hwnd) {
-        (void)::PostMessageW(m_impl->hwnd, WM_CLOSE, 0, 0);
+        keel::discard(::PostMessageW(m_impl->hwnd, WM_CLOSE, 0, 0));
     }
 }
 
@@ -2294,7 +2294,7 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
     m_impl->EnsureDwmLoaded();
     if (m_impl->dwmExtendFrameIntoClientArea) {
         const Win32DwmMargins margins{0, 0, 0, enabled ? 1 : 0};
-        (void)m_impl->dwmExtendFrameIntoClientArea(m_impl->hwnd, &margins);
+        keel::discard(m_impl->dwmExtendFrameIntoClientArea(m_impl->hwnd, &margins));
     }
 
     if (havePrevRects) {
@@ -2341,7 +2341,7 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
             newOuterW,
             newOuterH
         );
-        (void)::SetWindowPos(
+        keel::discard(::SetWindowPos(
             m_impl->hwnd,
             nullptr,
             targetX,
@@ -2349,14 +2349,14 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
             newOuterW,
             newOuterH,
             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
-        );
+        ));
     } else {
-        (void)::SetWindowPos(
+        keel::discard(::SetWindowPos(
             m_impl->hwnd,
             nullptr,
             0, 0, 0, 0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-        );
+        ));
     }
     RECT clientRc{};
     if (::GetClientRect(m_impl->hwnd, &clientRc)) {
@@ -2390,7 +2390,7 @@ void Win32PlatformWindow::SetWindowCornerStyle(WindowCornerStyle style) noexcept
         case WindowCornerStyle::Auto:
         default:                            pref = 0u; break; // DWMWCP_DEFAULT
     }
-    (void)m_impl->dwmSetWindowAttribute(m_impl->hwnd, 33u, &pref, sizeof(pref));
+    keel::discard(m_impl->dwmSetWindowAttribute(m_impl->hwnd, 33u, &pref, sizeof(pref)));
 }
 
 void Win32PlatformWindow::SetWindowBorderColor(keel::Optional<Color> color) noexcept {
@@ -2404,7 +2404,7 @@ void Win32PlatformWindow::SetWindowBorderColor(keel::Optional<Color> color) noex
               (keel::as<DWORD>(color->g) << 8u) |
               (keel::as<DWORD>(color->b) << 16u);
     }
-    (void)m_impl->dwmSetWindowAttribute(m_impl->hwnd, 34u, &ref, sizeof(ref));
+    keel::discard(m_impl->dwmSetWindowAttribute(m_impl->hwnd, 34u, &ref, sizeof(ref)));
 }
 
 void Win32PlatformWindow::StartSystemMove() noexcept {
@@ -2413,7 +2413,7 @@ void Win32PlatformWindow::StartSystemMove() noexcept {
         ::ReleaseCapture();
     }
     m_impl->capturedButtons = 0u;
-    (void)::SendMessageW(m_impl->hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
+    keel::discard(::SendMessageW(m_impl->hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0));
     if (m_impl->ui) {
         m_impl->ui->ResetMouseButtonsAfterModalDialog();
     }
@@ -2437,7 +2437,7 @@ void Win32PlatformWindow::StartSystemResize(WindowHitRegion edge) noexcept {
         ::ReleaseCapture();
     }
     m_impl->capturedButtons = 0u;
-    (void)::SendMessageW(m_impl->hwnd, WM_SYSCOMMAND, SC_SIZE | wmsz, 0);
+    keel::discard(::SendMessageW(m_impl->hwnd, WM_SYSCOMMAND, SC_SIZE | wmsz, 0));
     if (m_impl->ui) {
         m_impl->ui->ResetMouseButtonsAfterModalDialog();
     }
@@ -2495,17 +2495,17 @@ FileDialogResult Win32PlatformWindow::ShowFileDialog(const FileDialogOptions& op
         if (opts.kind == FileDialogKind::SaveFile) {
             flags |= FOS_OVERWRITEPROMPT;
         }
-        (void)dialog->SetOptions(flags);
+        keel::discard(dialog->SetOptions(flags));
     }
 
     if (!opts.title.empty()) {
         const keel::Array<wchar_t> wTitle = Utf8ToWideZ(opts.title);
-        (void)dialog->SetTitle(wTitle.data());
+        keel::discard(dialog->SetTitle(wTitle.data()));
     }
 
     if (!opts.defaultName.empty()) {
         const keel::Array<wchar_t> wName = Utf8ToWideZ(opts.defaultName);
-        (void)dialog->SetFileName(wName.data());
+        keel::discard(dialog->SetFileName(wName.data()));
     }
 
     if (!opts.defaultPath.empty()) {
@@ -2515,7 +2515,7 @@ FileDialogResult Win32PlatformWindow::ShowFileDialog(const FileDialogOptions& op
         }
         IShellItem* folderItem = nullptr;
         if (SUCCEEDED(::SHCreateItemFromParsingName(wDir.data(), nullptr, IID_PPV_ARGS(&folderItem))) && folderItem) {
-            (void)dialog->SetFolder(folderItem);
+            keel::discard(dialog->SetFolder(folderItem));
             folderItem->Release();
         }
     }
@@ -2549,11 +2549,11 @@ FileDialogResult Win32PlatformWindow::ShowFileDialog(const FileDialogOptions& op
             });
         }
         if (!filterSpecs.empty()) {
-            (void)dialog->SetFileTypes(keel::as<UINT>(filterSpecs.size()), filterSpecs.data());
-            (void)dialog->SetFileTypeIndex(1u);
+            keel::discard(dialog->SetFileTypes(keel::as<UINT>(filterSpecs.size()), filterSpecs.data()));
+            keel::discard(dialog->SetFileTypeIndex(1u));
             if (!firstDefaultExt.empty()) {
                 const keel::Array<wchar_t> wExt = Utf8ToWideZ(firstDefaultExt.as_ref());
-                (void)dialog->SetDefaultExtension(wExt.data());
+                keel::discard(dialog->SetDefaultExtension(wExt.data()));
             }
         }
     }
@@ -2566,7 +2566,7 @@ FileDialogResult Win32PlatformWindow::ShowFileDialog(const FileDialogOptions& op
                 IShellItemArray* items = nullptr;
                 if (SUCCEEDED(openDlg->GetResults(&items)) && items) {
                     DWORD count = 0u;
-                    (void)items->GetCount(&count);
+                    keel::discard(items->GetCount(&count));
                     result.paths.reserve(count);
                     for (DWORD i = 0u; i < count; ++i) {
                         IShellItem* item = nullptr;

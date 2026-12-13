@@ -443,7 +443,7 @@ void SendX11NetWmState(
     ev.xclient.data.l[2] = keel::as<X11Long>(prop2);
     ev.xclient.data.l[3] = 1; // normal application source
     const Window root = x11.RootWindow(display, screen);
-    (void)x11.SendEvent(display, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    keel::discard(x11.SendEvent(display, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev));
     x11.Flush(display);
 }
 
@@ -509,11 +509,11 @@ struct X11PlatformWindow::Impl {
         if (display) {
             if (hasXSync && xsync.DestroyCounter) {
                 if (syncCounterExtended != 0) {
-                    (void)xsync.DestroyCounter(display, syncCounterExtended);
+                    keel::discard(xsync.DestroyCounter(display, syncCounterExtended));
                     syncCounterExtended = 0;
                 }
                 if (syncCounterBasic != 0) {
-                    (void)xsync.DestroyCounter(display, syncCounterBasic);
+                    keel::discard(xsync.DestroyCounter(display, syncCounterBasic));
                     syncCounterBasic = 0;
                 }
             }
@@ -578,11 +578,11 @@ struct X11PlatformWindow::Impl {
         syncCounterExtended = xsync.CreateCounter(display, zero);
         if (syncCounterBasic == 0 || syncCounterExtended == 0) {
             if (syncCounterBasic != 0) {
-                (void)xsync.DestroyCounter(display, syncCounterBasic);
+                keel::discard(xsync.DestroyCounter(display, syncCounterBasic));
                 syncCounterBasic = 0;
             }
             if (syncCounterExtended != 0) {
-                (void)xsync.DestroyCounter(display, syncCounterExtended);
+                keel::discard(xsync.DestroyCounter(display, syncCounterExtended));
                 syncCounterExtended = 0;
             }
             return;
@@ -593,7 +593,7 @@ struct X11PlatformWindow::Impl {
                 keel::as<X11Card>(syncCounterBasic),
                 keel::as<X11Card>(syncCounterExtended)
             };
-            (void)x11.ChangeProperty(
+            keel::discard(x11.ChangeProperty(
                 display,
                 window,
                 atomNetWmSyncCounter,
@@ -602,7 +602,7 @@ struct X11PlatformWindow::Impl {
                 PropModeReplace,
                 reinterpret_cast<const keel::u8*>(counters),
                 2
-            );
+            ));
         }
         hasXSync = true;
     }
@@ -614,7 +614,7 @@ struct X11PlatformWindow::Impl {
         if (display && syncCounterExtended != 0 && xsync.SetCounter && pendingSyncValue >= 1u) {
             // EWMH extended sync: odd value signals compositor "frame draw in progress"
             const keel::u64 oddVal = ((pendingSyncValue & 1u) == 0u) ? (pendingSyncValue - 1u) : pendingSyncValue;
-            (void)xsync.SetCounter(display, syncCounterExtended, MakeSyncValue(oddVal));
+            keel::discard(xsync.SetCounter(display, syncCounterExtended, MakeSyncValue(oddVal)));
             x11.Flush(display);
             extendedFrameStarted = true;
         }
@@ -627,9 +627,9 @@ struct X11PlatformWindow::Impl {
         if (pendingSyncIsExtended && syncCounterExtended != 0) {
             // Even value signals compositor "frame presented to DRI3, safe to composite atomically"
             const keel::u64 evenVal = ((pendingSyncValue & 1u) == 0u) ? pendingSyncValue : (pendingSyncValue + 1u);
-            (void)xsync.SetCounter(display, syncCounterExtended, MakeSyncValue(evenVal));
+            keel::discard(xsync.SetCounter(display, syncCounterExtended, MakeSyncValue(evenVal)));
         } else if (syncCounterBasic != 0) {
-            (void)xsync.SetCounter(display, syncCounterBasic, MakeSyncValue(pendingSyncValue));
+            keel::discard(xsync.SetCounter(display, syncCounterBasic, MakeSyncValue(pendingSyncValue)));
         }
         x11.Flush(display);
         hasPendingSync = false;
@@ -639,7 +639,7 @@ struct X11PlatformWindow::Impl {
     void SetSystemClipboard(keel::StringRef text) {
         clipboardText = keel::String::from(text);
         if (display && window != 0 && atomClipboard != kX11None && x11.SetSelectionOwner) {
-            (void)x11.SetSelectionOwner(display, atomClipboard, window, CurrentTime);
+            keel::discard(x11.SetSelectionOwner(display, atomClipboard, window, CurrentTime));
             x11.Flush(display);
         }
     }
@@ -661,9 +661,9 @@ struct X11PlatformWindow::Impl {
 
         auto requestTarget = [&](Atom targetAtom, keel::String& out) -> bool {
             if (x11.DeleteProperty) {
-                (void)x11.DeleteProperty(display, window, atomClipboardProp);
+                keel::discard(x11.DeleteProperty(display, window, atomClipboardProp));
             }
-            (void)x11.ConvertSelection(display, atomClipboard, targetAtom, atomClipboardProp, window, CurrentTime);
+            keel::discard(x11.ConvertSelection(display, atomClipboard, targetAtom, atomClipboardProp, window, CurrentTime));
             x11.Flush(display);
 
             const keel::u64 deadlineMs = keel::monotonic_ms() + 150u;
@@ -749,7 +749,7 @@ struct X11PlatformWindow::Impl {
                 if (atomUtf8String == kX11None) {
                     supported[1] = kX11XaString;
                 }
-                (void)x11.ChangeProperty(
+                keel::discard(x11.ChangeProperty(
                     display,
                     req.requestor,
                     reply.xselection.property,
@@ -758,11 +758,11 @@ struct X11PlatformWindow::Impl {
                     PropModeReplace,
                     reinterpret_cast<const keel::u8*>(supported),
                     count
-                );
+                ));
                 handled = true;
             } else if ((atomUtf8String != kX11None && req.target == atomUtf8String) ||
                        req.target == kX11XaString) {
-                (void)x11.ChangeProperty(
+                keel::discard(x11.ChangeProperty(
                     display,
                     req.requestor,
                     reply.xselection.property,
@@ -771,7 +771,7 @@ struct X11PlatformWindow::Impl {
                     PropModeReplace,
                     reinterpret_cast<const keel::u8*>(clipboardText.c_str()),
                     keel::as<keel::i32>(clipboardText.size())
-                );
+                ));
                 handled = true;
             }
         }
@@ -779,7 +779,7 @@ struct X11PlatformWindow::Impl {
         if (!handled) {
             reply.xselection.property = kX11None;
         }
-        (void)x11.SendEvent(display, req.requestor, False, 0, &reply);
+        keel::discard(x11.SendEvent(display, req.requestor, False, 0, &reply));
         x11.Flush(display);
     }
 
@@ -798,7 +798,7 @@ struct X11PlatformWindow::Impl {
         AppendDownsampledNetWmIcon(iconData, pixels.Data(), srcW, srcH, srcStride, 64u);
         AppendDownsampledNetWmIcon(iconData, pixels.Data(), srcW, srcH, srcStride, 32u);
 
-        (void)x11.ChangeProperty(
+        keel::discard(x11.ChangeProperty(
             display,
             window,
             netWmIcon,
@@ -807,7 +807,7 @@ struct X11PlatformWindow::Impl {
             PropModeReplace,
             reinterpret_cast<const keel::u8*>(iconData.data()),
             keel::as<keel::i32>(iconData.size())
-        );
+        ));
         if (x11.Flush) {
             x11.Flush(display);
         }
@@ -842,7 +842,7 @@ struct X11PlatformWindow::Impl {
                     X11Card status;
                 };
                 const MotifWmHints hints{2u, 0u, 0u, 0, 0u};
-                (void)x11.ChangeProperty(
+                keel::discard(x11.ChangeProperty(
                     display,
                     window,
                     motifHintsAtom,
@@ -851,7 +851,7 @@ struct X11PlatformWindow::Impl {
                     PropModeReplace,
                     reinterpret_cast<const keel::u8*>(&hints),
                     5
-                );
+                ));
             }
         }
 
@@ -870,7 +870,7 @@ struct X11PlatformWindow::Impl {
                     if (maxV != kX11None) states[count++] = maxV;
                 }
                 if (count > 0) {
-                    (void)x11.ChangeProperty(
+                    keel::discard(x11.ChangeProperty(
                         display,
                         window,
                         netWmState,
@@ -879,7 +879,7 @@ struct X11PlatformWindow::Impl {
                         PropModeReplace,
                         reinterpret_cast<const keel::u8*>(states),
                         count
-                    );
+                    ));
                 }
             }
         }
@@ -976,10 +976,10 @@ struct X11PlatformWindow::Impl {
             keel::i32 winX = 0;
             keel::i32 winY = 0;
             keel::u32 mask = 0u;
-            (void)x11.QueryPointer(display, window, &dummyRoot, &dummyChild, &rootX, &rootY, &winX, &winY, &mask);
+            keel::discard(x11.QueryPointer(display, window, &dummyRoot, &dummyChild, &rootX, &rootY, &winX, &winY, &mask));
         }
         if (x11.UngrabPointer) {
-            (void)x11.UngrabPointer(display, CurrentTime);
+            keel::discard(x11.UngrabPointer(display, CurrentTime));
         }
         XEvent ev{};
         ev.xclient.type = ClientMessage;
@@ -991,7 +991,7 @@ struct X11PlatformWindow::Impl {
         ev.xclient.data.l[2] = direction;
         ev.xclient.data.l[3] = 1; // left mouse button
         ev.xclient.data.l[4] = 1; // normal application source
-        (void)x11.SendEvent(display, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+        keel::discard(x11.SendEvent(display, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev));
         x11.Flush(display);
     }
 
@@ -1524,9 +1524,9 @@ bool X11PlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32 sle
             if (nfds == 2 && (fds[1].revents & POLLIN) != 0) {
                 keel::u64 drained = 0;
                 const keel::isize ignored = ::read(m_impl->wakeFd, &drained, sizeof(drained));
-                (void)ignored;
+                keel::unused(ignored);
             }
-            (void)drainQueue();
+            keel::discard(drainQueue());
             if (m_impl->closeRequested) {
                 return false;
             }
@@ -1548,7 +1548,7 @@ void X11PlatformWindow::WakeUp() noexcept {
     if (m_impl && m_impl->wakeFd >= 0) {
         const keel::u64 one = 1u;
         const keel::isize ignored = ::write(m_impl->wakeFd, &one, sizeof(one));
-        (void)ignored;
+        keel::unused(ignored);
     }
 }
 
@@ -1654,7 +1654,7 @@ void X11PlatformWindow::SetWindowIcon(PixelRef pixels) noexcept {
 void X11PlatformWindow::Minimize() noexcept {
     if (!m_impl || !m_impl->display || m_impl->window == 0) return;
     if (m_impl->x11.IconifyWindow) {
-        (void)m_impl->x11.IconifyWindow(m_impl->display, m_impl->window, m_impl->screen);
+        keel::discard(m_impl->x11.IconifyWindow(m_impl->display, m_impl->window, m_impl->screen));
         m_impl->x11.Flush(m_impl->display);
     }
 }
@@ -1716,7 +1716,7 @@ bool X11PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
             X11Card status;
         };
         const MotifWmHints hints{2u, 0u, enabled ? 0u : 1u, 0, 0u};
-        (void)m_impl->x11.ChangeProperty(
+        keel::discard(m_impl->x11.ChangeProperty(
             m_impl->display,
             m_impl->window,
             motifHintsAtom,
@@ -1725,7 +1725,7 @@ bool X11PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
             PropModeReplace,
             reinterpret_cast<const keel::u8*>(&hints),
             5
-        );
+        ));
         m_impl->x11.Flush(m_impl->display);
     }
     if (!enabled && m_impl->resizeCursorOverride) {

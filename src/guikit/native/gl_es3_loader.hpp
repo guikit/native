@@ -308,9 +308,9 @@ struct GlEs3Api {
     template <typename Fn>
     bool LoadFn(GlProcAddressFn procLoader, const char* name, Fn& out) noexcept {
 #if defined(__EMSCRIPTEN__)
-        (void)procLoader;
-        (void)name;
-        (void)out;
+        keel::unused(procLoader);
+        keel::unused(name);
+        keel::unused(out);
         return false;
 #else
         void* raw = procLoader ? procLoader(name) : nullptr;
@@ -427,20 +427,20 @@ struct GlEs3Api {
         bool ok = true;
         ok = LoadFn(procLoader, "glGetString", GetString) && ok;
         ok = LoadFn(procLoader, "glGetError", GetError) && ok;
-        (void)LoadFn(procLoader, "glGetIntegerv", GetIntegerv);
-        (void)LoadFn(procLoader, "glGetFramebufferAttachmentParameteriv", GetFramebufferAttachmentParameteriv);
+        keel::discard(LoadFn(procLoader, "glGetIntegerv", GetIntegerv));
+        keel::discard(LoadFn(procLoader, "glGetFramebufferAttachmentParameteriv", GetFramebufferAttachmentParameteriv));
         ok = LoadFn(procLoader, "glViewport", Viewport) && ok;
         ok = LoadFn(procLoader, "glScissor", Scissor) && ok;
         ok = LoadFn(procLoader, "glEnable", Enable) && ok;
         ok = LoadFn(procLoader, "glDisable", Disable) && ok;
         ok = LoadFn(procLoader, "glClearColor", ClearColor) && ok;
-        (void)LoadFn(procLoader, "glClearStencil", ClearStencil);
+        keel::discard(LoadFn(procLoader, "glClearStencil", ClearStencil));
         ok = LoadFn(procLoader, "glClear", Clear) && ok;
-        (void)LoadFn(procLoader, "glColorMask", ColorMask);
-        (void)LoadFn(procLoader, "glStencilFunc", StencilFunc);
-        (void)LoadFn(procLoader, "glStencilOp", StencilOp);
-        (void)LoadFn(procLoader, "glStencilOpSeparate", StencilOpSeparate);
-        (void)LoadFn(procLoader, "glStencilMask", StencilMask);
+        keel::discard(LoadFn(procLoader, "glColorMask", ColorMask));
+        keel::discard(LoadFn(procLoader, "glStencilFunc", StencilFunc));
+        keel::discard(LoadFn(procLoader, "glStencilOp", StencilOp));
+        keel::discard(LoadFn(procLoader, "glStencilOpSeparate", StencilOpSeparate));
+        keel::discard(LoadFn(procLoader, "glStencilMask", StencilMask));
         ok = LoadFn(procLoader, "glBlendFuncSeparate", BlendFuncSeparate) && ok;
         ok = LoadFn(procLoader, "glBlendColor", BlendColor) && ok;
         ok = LoadFn(procLoader, "glBlendEquation", BlendEquation) && ok;
@@ -495,25 +495,25 @@ struct GlEs3Api {
         ok = LoadFn(procLoader, "glDeleteTextures", DeleteTextures) && ok;
 
         // Optional OpenGL 3.3+ asynchronous GPU timer queries (GL_TIME_ELAPSED)
-        (void)LoadFn(procLoader, "glGenQueries", GenQueries);
-        (void)LoadFn(procLoader, "glDeleteQueries", DeleteQueries);
-        (void)LoadFn(procLoader, "glBeginQuery", BeginQuery);
-        (void)LoadFn(procLoader, "glEndQuery", EndQuery);
-        (void)LoadFn(procLoader, "glGetQueryObjectiv", GetQueryObjectiv);
-        (void)LoadFn(procLoader, "glGetQueryObjectui64v", GetQueryObjectui64v);
+        keel::discard(LoadFn(procLoader, "glGenQueries", GenQueries));
+        keel::discard(LoadFn(procLoader, "glDeleteQueries", DeleteQueries));
+        keel::discard(LoadFn(procLoader, "glBeginQuery", BeginQuery));
+        keel::discard(LoadFn(procLoader, "glEndQuery", EndQuery));
+        keel::discard(LoadFn(procLoader, "glGetQueryObjectiv", GetQueryObjectiv));
+        keel::discard(LoadFn(procLoader, "glGetQueryObjectui64v", GetQueryObjectui64v));
 
         // Standard OpenGL 3.3 Core / ES 3.0 framebuffer & renderbuffer ops (for GPU backdrop blur / Glass)
-        (void)LoadFn(procLoader, "glGenFramebuffers", GenFramebuffers);
-        (void)LoadFn(procLoader, "glDeleteFramebuffers", DeleteFramebuffers);
-        (void)LoadFn(procLoader, "glBindFramebuffer", BindFramebuffer);
-        (void)LoadFn(procLoader, "glFramebufferTexture2D", FramebufferTexture2D);
-        (void)LoadFn(procLoader, "glCheckFramebufferStatus", CheckFramebufferStatus);
-        (void)LoadFn(procLoader, "glBlitFramebuffer", BlitFramebuffer);
-        (void)LoadFn(procLoader, "glGenRenderbuffers", GenRenderbuffers);
-        (void)LoadFn(procLoader, "glDeleteRenderbuffers", DeleteRenderbuffers);
-        (void)LoadFn(procLoader, "glBindRenderbuffer", BindRenderbuffer);
-        (void)LoadFn(procLoader, "glRenderbufferStorage", RenderbufferStorage);
-        (void)LoadFn(procLoader, "glFramebufferRenderbuffer", FramebufferRenderbuffer);
+        keel::discard(LoadFn(procLoader, "glGenFramebuffers", GenFramebuffers));
+        keel::discard(LoadFn(procLoader, "glDeleteFramebuffers", DeleteFramebuffers));
+        keel::discard(LoadFn(procLoader, "glBindFramebuffer", BindFramebuffer));
+        keel::discard(LoadFn(procLoader, "glFramebufferTexture2D", FramebufferTexture2D));
+        keel::discard(LoadFn(procLoader, "glCheckFramebufferStatus", CheckFramebufferStatus));
+        keel::discard(LoadFn(procLoader, "glBlitFramebuffer", BlitFramebuffer));
+        keel::discard(LoadFn(procLoader, "glGenRenderbuffers", GenRenderbuffers));
+        keel::discard(LoadFn(procLoader, "glDeleteRenderbuffers", DeleteRenderbuffers));
+        keel::discard(LoadFn(procLoader, "glBindRenderbuffer", BindRenderbuffer));
+        keel::discard(LoadFn(procLoader, "glRenderbufferStorage", RenderbufferStorage));
+        keel::discard(LoadFn(procLoader, "glFramebufferRenderbuffer", FramebufferRenderbuffer));
         return ok;
 #endif
     }

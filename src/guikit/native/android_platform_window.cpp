@@ -113,7 +113,7 @@ struct AndroidBridge {
             for (int fd : wakePipe) { // keel-lint: ignore
                 const int flags = ::fcntl(fd, F_GETFL, 0); // keel-lint: ignore
                 if (flags >= 0) {
-                    (void)::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+                    keel::discard(::fcntl(fd, F_SETFL, flags | O_NONBLOCK));
                 }
             }
             pipeInitialized = true;
@@ -123,7 +123,7 @@ struct AndroidBridge {
     void SignalWakeLocked() noexcept {
         if (pipeInitialized && wakePipe[1] >= 0) {
             const char byte = 1;
-            (void)::write(wakePipe[1], &byte, 1u);
+            keel::discard(::write(wakePipe[1], &byte, 1u));
         }
         pthread_cond_broadcast(&cond);
     }
@@ -246,10 +246,10 @@ void* AndroidAppThreadEntry(void* /*arg*/) {
     pthread_mutex_unlock(&g_bridge.mutex);
 
     if (!abortStart) {
-        (void)g_bridge.AttachThreadEnv();
+        keel::discard(g_bridge.AttachThreadEnv());
         char arg0[] = "guikit_android";
         char* argv[2] = {arg0, nullptr};
-        (void)main(1, argv);
+        keel::discard(main(1, argv));
     }
 
     pthread_mutex_lock(&g_bridge.mutex);
@@ -261,7 +261,7 @@ void* AndroidAppThreadEntry(void* /*arg*/) {
         ANativeActivity_finish(act);
     }
     if (vm != nullptr) {
-        (void)vm->DetachCurrentThread();
+        keel::discard(vm->DetachCurrentThread());
     }
     return nullptr;
 }
@@ -361,7 +361,7 @@ void OnDestroy(ANativeActivity* activity) {
     pthread_mutex_unlock(&g_bridge.mutex);
 
     if (waitThread) {
-        (void)pthread_join(threadToJoin, nullptr);
+        keel::discard(pthread_join(threadToJoin, nullptr));
     }
 
     pthread_mutex_lock(&g_bridge.mutex);
@@ -711,7 +711,7 @@ struct AndroidPlatformWindow::Impl {
 
     void DetachWindowSurface() noexcept {
         if (eglDisplay != EGL_NO_DISPLAY && eglSurface != EGL_NO_SURFACE) {
-            (void)BindCurrentFallback();
+            keel::discard(BindCurrentFallback());
             ::eglDestroySurface(eglDisplay, eglSurface);
             eglSurface = EGL_NO_SURFACE;
         }
@@ -729,7 +729,7 @@ struct AndroidPlatformWindow::Impl {
 
         EGLint nativeFormat = 0;
         if (::eglGetConfigAttrib(eglDisplay, eglConfig, EGL_NATIVE_VISUAL_ID, &nativeFormat) == EGL_TRUE && nativeFormat != 0) {
-            (void)ANativeWindow_setBuffersGeometry(newWin, 0, 0, nativeFormat);
+            keel::discard(ANativeWindow_setBuffersGeometry(newWin, 0, 0, nativeFormat));
         }
 
         eglSurface = ::eglCreateWindowSurface(eglDisplay, eglConfig, newWin, nullptr);
@@ -741,7 +741,7 @@ struct AndroidPlatformWindow::Impl {
             eglSurface = EGL_NO_SURFACE;
             return false;
         }
-        (void)::eglSwapInterval(eglDisplay, vsyncEnabled ? 1 : 0);
+        keel::discard(::eglSwapInterval(eglDisplay, vsyncEnabled ? 1 : 0));
         window = newWin;
 
         EGLint w = ANativeWindow_getWidth(window);
@@ -826,7 +826,7 @@ struct AndroidPlatformWindow::Impl {
                 ui.OnTouchCancel();
                 DetachWindowSurface();
             } else {
-                (void)AttachWindowSurface(g_bridge.pendingWindow, &ui);
+                keel::discard(AttachWindowSurface(g_bridge.pendingWindow, &ui));
             }
             g_bridge.activeWindowAck = window;
             pthread_cond_broadcast(&g_bridge.cond);
@@ -1104,9 +1104,9 @@ bool AndroidPlatformWindow::Create(
     m_impl->ApplyInsetsToContext(ui, inL, inT, inR, inB, inIme);
 
     if (initWin != nullptr) {
-        (void)m_impl->AttachWindowSurface(initWin, &ui);
+        keel::discard(m_impl->AttachWindowSurface(initWin, &ui));
     } else {
-        (void)m_impl->BindCurrentFallback();
+        keel::discard(m_impl->BindCurrentFallback());
     }
 
     pthread_mutex_lock(&g_bridge.mutex);
@@ -1224,7 +1224,7 @@ bool AndroidPlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32
     // When paused/stopped or without an active ANativeWindow, sleep at 0% CPU until woken
     while (!m_impl->shouldClose && (!m_impl->resumed || m_impl->window == nullptr || m_impl->eglSurface == EGL_NO_SURFACE)) {
         int events = 0; // keel-lint: ignore
-        (void)ALooper_pollOnce(-1, nullptr, &events, nullptr);
+        keel::discard(ALooper_pollOnce(-1, nullptr, &events, nullptr));
         m_impl->SyncBridgeState(ui);
         m_impl->DrainInputQueue(ui);
     }
@@ -1313,7 +1313,7 @@ void AndroidPlatformWindow::SetVsyncEnabled(bool enabled) noexcept {
     }
     m_impl->vsyncEnabled = enabled;
     if (m_impl->eglDisplay != EGL_NO_DISPLAY && m_impl->eglSurface != EGL_NO_SURFACE) {
-        (void)::eglSwapInterval(m_impl->eglDisplay, enabled ? 1 : 0);
+        keel::discard(::eglSwapInterval(m_impl->eglDisplay, enabled ? 1 : 0));
     }
 }
 
@@ -1379,7 +1379,7 @@ void AndroidPlatformWindow::OpenUrl(keel::StringRef url) const noexcept {
         const keel::String owned = keel::String::from(url);
         jstring jurl = env->NewStringUTF(owned.c_str());
         if (jurl != nullptr) {
-            (void)env->CallBooleanMethod(actObj, mid, jurl);
+            keel::discard(env->CallBooleanMethod(actObj, mid, jurl));
             if (env->ExceptionCheck()) {
                 env->ExceptionClear();
             }

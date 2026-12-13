@@ -1523,10 +1523,10 @@ struct GlEs3Canvas::Impl {
     bool Init(GlProcAddressFn procLoader, bool loadDefaultFonts) {
 #if GUIKIT_HAS_TEXT_RASTERIZER
         if (loadDefaultFonts && ft.IsAvailable()) {
-            (void)ft.LoadDefaultEmbeddedFonts();
+            keel::discard(ft.LoadDefaultEmbeddedFonts());
         }
 #else
-        (void)loadDefaultFonts;
+        keel::unused(loadDefaultFonts);
 #endif
         if (!gl.Load(procLoader)) {
             return false;
@@ -2273,7 +2273,7 @@ struct GlEs3Canvas::Impl {
     void ReleaseGpuPassCaches() noexcept {
         if (gl.DeleteProgram) {
             for (auto [k, p] : gpuPrograms) {
-                (void)k;
+                keel::unused(k);
                 if (p.program != 0u) {
                     gl.DeleteProgram(p.program);
                     p.program = 0u;
@@ -2284,7 +2284,7 @@ struct GlEs3Canvas::Impl {
 
         if (gl.DeleteTextures) {
             for (auto [k, wt] : gpuWidgetTex) {
-                (void)k;
+                keel::unused(k);
                 if (wt.dataTex != 0u) {
                     gl.DeleteTextures(1, &wt.dataTex);
                     wt.dataTex = 0u;
@@ -2302,7 +2302,7 @@ struct GlEs3Canvas::Impl {
     void ReleaseImageCache() noexcept {
         if (gl.DeleteTextures) {
             for (auto [k, img] : imageCache) {
-                (void)k;
+                keel::unused(k);
                 if (img.texId != 0u) {
                     gl.DeleteTextures(1, &img.texId);
                     img.texId = 0u;
@@ -2583,7 +2583,7 @@ struct GlEs3Canvas::Impl {
         }
 
         if (!frameGlass.empty() && !renderingToSceneFbo) {
-            (void)EnsureSceneFboActive(/*blitExistingFromDefault=*/true);
+            keel::discard(EnsureSceneFboActive(/*blitExistingFromDefault=*/true));
         }
 
         if (!frameQuads.empty()) {
@@ -3324,7 +3324,7 @@ struct GlEs3Canvas::Impl {
 
 GlEs3Canvas::GlEs3Canvas(GlProcAddressFn procLoader, bool loadDefaultFonts)
     : m_impl(keel::make_unique<Impl>()) {
-    (void)m_impl->Init(procLoader, loadDefaultFonts);
+    keel::discard(m_impl->Init(procLoader, loadDefaultFonts));
 }
 
 GlEs3Canvas::~GlEs3Canvas() {
@@ -3368,8 +3368,8 @@ bool GlEs3Canvas::LoadFontFile(keel::StringRef path, FontStyle style) {
         return m_impl->ft.LoadFontMemory(*bytes, style, /*copyData=*/true);
     }
 #else
-    (void)path;
-    (void)style;
+    keel::unused(path);
+    keel::unused(style);
 #endif
     return false;
 }
@@ -3385,8 +3385,8 @@ bool GlEs3Canvas::LoadFontMemory(
     m_impl->ResetAtlas();
     return m_impl->ft.LoadFontMemory(data, style, /*copyData=*/true);
 #else
-    (void)data;
-    (void)style;
+    keel::unused(data);
+    keel::unused(style);
     return false;
 #endif
 }
@@ -3403,8 +3403,8 @@ bool GlEs3Canvas::AddFallbackFontMemory(
     }
     return false;
 #else
-    (void)data;
-    (void)copyData;
+    keel::unused(data);
+    keel::unused(copyData);
     return false;
 #endif
 }
@@ -3451,7 +3451,7 @@ void GlEs3Canvas::Begin(keel::u32 width, keel::u32 height, keel::f32 scale) {
 
     auto& gl = m_impl->gl;
     if (m_impl->usedGlassPrevFrame && m_impl->fboSupported && !m_impl->glassInitFailed) {
-        (void)m_impl->EnsureSceneFboActive(/*blitExistingFromDefault=*/false);
+        keel::discard(m_impl->EnsureSceneFboActive(/*blitExistingFromDefault=*/false));
     } else if (m_impl->fboSupported && gl.BindFramebuffer) {
         gl.BindFramebuffer(kGlFramebuffer, 0u);
     }
@@ -3977,9 +3977,9 @@ void GlEs3Canvas::DrawTextStyled(
         prevCp = cp;
     }
 #else
-    (void)pos;
-    (void)style;
-    (void)angleDeg;
+    keel::unused(pos);
+    keel::unused(style);
+    keel::unused(angleDeg);
 #endif
 }
 
@@ -4850,7 +4850,7 @@ void GlEs3Canvas::SetTextRenderSettings(const TextRenderSettings& settings) noex
         m_impl->ResetAtlas();
     }
 #else
-    (void)hintingChanged;
+    keel::unused(hintingChanged);
 #endif
 }
 

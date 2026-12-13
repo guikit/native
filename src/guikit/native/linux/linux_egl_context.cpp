@@ -308,18 +308,18 @@ void LinuxEglContext::Destroy() noexcept {
         return;
     }
     if (m_eglDisplay && egl.MakeCurrent) {
-        (void)egl.MakeCurrent(m_eglDisplay, nullptr, nullptr, nullptr);
+        keel::discard(egl.MakeCurrent(m_eglDisplay, nullptr, nullptr, nullptr));
     }
     if (m_eglDisplay && m_eglContext && egl.DestroyContext) {
-        (void)egl.DestroyContext(m_eglDisplay, m_eglContext);
+        keel::discard(egl.DestroyContext(m_eglDisplay, m_eglContext));
         m_eglContext = nullptr;
     }
     if (m_eglDisplay && m_eglSurface && egl.DestroySurface) {
-        (void)egl.DestroySurface(m_eglDisplay, m_eglSurface);
+        keel::discard(egl.DestroySurface(m_eglDisplay, m_eglSurface));
         m_eglSurface = nullptr;
     }
     if (m_eglDisplay && egl.Terminate) {
-        (void)egl.Terminate(m_eglDisplay);
+        keel::discard(egl.Terminate(m_eglDisplay));
         m_eglDisplay = nullptr;
     }
     m_eglConfig = nullptr;
@@ -337,14 +337,14 @@ bool LinuxEglContext::MakeCurrent() noexcept {
 void LinuxEglContext::SwapBuffers() noexcept {
     const EglDispatchTable& egl = GetEglTable();
     if (egl.valid && m_eglDisplay && m_eglSurface && egl.SwapBuffers) {
-        (void)egl.SwapBuffers(m_eglDisplay, m_eglSurface);
+        keel::discard(egl.SwapBuffers(m_eglDisplay, m_eglSurface));
     }
 }
 
 void LinuxEglContext::SetSwapInterval(keel::i32 interval) noexcept {
     const EglDispatchTable& egl = GetEglTable();
     if (egl.valid && m_eglDisplay && egl.SwapInterval) {
-        (void)egl.SwapInterval(m_eglDisplay, interval);
+        keel::discard(egl.SwapInterval(m_eglDisplay, interval));
     }
 }
 

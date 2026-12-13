@@ -345,7 +345,7 @@ struct EmscriptenPlatformWindow::Impl {
             width = physW;
             height = physH;
             dpiScale = newDpr;
-            (void)emscripten_set_canvas_element_size(kCanvasSelector, width, height);
+            keel::discard(emscripten_set_canvas_element_size(kCanvasSelector, width, height));
             if (notifyCallbacks) {
                 if (callbacks.onResize) {
                     callbacks.onResize(width, height);
@@ -556,19 +556,19 @@ struct EmscriptenPlatformWindow::Impl {
     }
 
     void UnregisterDomCallbacks() noexcept {
-        (void)emscripten_set_mousemove_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_mousedown_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_wheel_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_touchstart_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_touchmove_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_touchend_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_touchcancel_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_keyup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr);
-        (void)emscripten_set_visibilitychange_callback(nullptr, EM_FALSE, nullptr);
+        keel::discard(emscripten_set_mousemove_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_mousedown_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_wheel_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_touchstart_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_touchmove_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_touchend_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_touchcancel_callback(kCanvasSelector, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_keyup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_FALSE, nullptr));
+        keel::discard(emscripten_set_visibilitychange_callback(nullptr, EM_FALSE, nullptr));
     }
 
     static void DispatchPasteThunk(void* ud, keel::StringRef text) {
@@ -581,7 +581,7 @@ struct EmscriptenPlatformWindow::Impl {
         alive = false;
         UnregisterDomCallbacks();
         if (webglCtx > 0) {
-            (void)emscripten_webgl_destroy_context(webglCtx);
+            keel::discard(emscripten_webgl_destroy_context(webglCtx));
             webglCtx = 0;
         }
         ui = nullptr;
@@ -632,7 +632,7 @@ bool EmscriptenPlatformWindow::Create(
 
     // Size the HTML5 canvas to match CSS viewport * devicePixelRatio before creating WebGL2 context
     m_impl->SyncCanvasSize(false);
-    (void)emscripten_set_canvas_element_size(kCanvasSelector, m_impl->width, m_impl->height);
+    keel::discard(emscripten_set_canvas_element_size(kCanvasSelector, m_impl->width, m_impl->height));
 
     if (desc.graphicsApi != GraphicsApi::None) {
         EmscriptenWebGLContextAttributes attrs{};
@@ -663,19 +663,19 @@ bool EmscriptenPlatformWindow::Create(
 
     // Bind DOM mouse, touch, wheel, keyboard, resize, and visibility events
     Impl* rawImpl = m_impl.get();
-    (void)emscripten_set_mousemove_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnMouseMove);
-    (void)emscripten_set_mousedown_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnMouseDown);
-    (void)emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnMouseUp);
-    (void)emscripten_set_wheel_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnWheel);
-    (void)emscripten_set_touchstart_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchStart);
-    (void)emscripten_set_touchmove_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchMove);
-    (void)emscripten_set_touchend_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchEnd);
-    (void)emscripten_set_touchcancel_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchEnd);
-    (void)emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnKeyDown);
-    (void)emscripten_set_keyup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnKeyUp);
-    (void)emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnBlur);
-    (void)emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnResize);
-    (void)emscripten_set_visibilitychange_callback(rawImpl, EM_FALSE, &Impl::OnVisibilityChange);
+    keel::discard(emscripten_set_mousemove_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnMouseMove));
+    keel::discard(emscripten_set_mousedown_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnMouseDown));
+    keel::discard(emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnMouseUp));
+    keel::discard(emscripten_set_wheel_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnWheel));
+    keel::discard(emscripten_set_touchstart_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchStart));
+    keel::discard(emscripten_set_touchmove_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchMove));
+    keel::discard(emscripten_set_touchend_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchEnd));
+    keel::discard(emscripten_set_touchcancel_callback(kCanvasSelector, rawImpl, EM_FALSE, &Impl::OnTouchEnd));
+    keel::discard(emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnKeyDown));
+    keel::discard(emscripten_set_keyup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnKeyUp));
+    keel::discard(emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnBlur));
+    keel::discard(emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, rawImpl, EM_FALSE, &Impl::OnResize));
+    keel::discard(emscripten_set_visibilitychange_callback(rawImpl, EM_FALSE, &Impl::OnVisibilityChange));
 
     g_pasteUserData = rawImpl;
     g_pasteCallback = &Impl::DispatchPasteThunk;

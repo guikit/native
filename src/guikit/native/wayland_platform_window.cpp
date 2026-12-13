@@ -178,7 +178,7 @@ struct WaylandPlatformWindow::Impl {
         args[2].u = wlEdge;
         wl.MarshalVoid(xdgToplevel, kXdgToplevelResize, args);
         if (display) {
-            (void)wl.DisplayFlush(display);
+            keel::discard(wl.DisplayFlush(display));
         }
     }
 
@@ -960,10 +960,10 @@ bool WaylandPlatformWindow::Create(
         return false;
     }
     m_impl->wl.AddListener(m_impl->registry, &Impl::kRegistryListener, m_impl.get());
-    (void)m_impl->wl.DisplayRoundtrip(m_impl->display);
+    keel::discard(m_impl->wl.DisplayRoundtrip(m_impl->display));
     m_impl->SyncInputHost();
     // Second roundtrip receives wl_seat capabilities and wl_output geometry/mode/scale
-    (void)m_impl->wl.DisplayRoundtrip(m_impl->display);
+    keel::discard(m_impl->wl.DisplayRoundtrip(m_impl->display));
 
     if (!m_impl->compositor || !m_impl->xdgWmBase) {
         keel::eprintln("[WaylandPlatformWindow] Wayland compositor missing wl_compositor or xdg_wm_base");
@@ -1100,13 +1100,13 @@ bool WaylandPlatformWindow::Create(
 
     // 3. Initial bufferless commit to receive first xdg_surface.configure & preferred fractional scale
     m_impl->wl.MarshalVoid(m_impl->surface, kWlSurfaceCommit);
-    (void)m_impl->wl.DisplayRoundtrip(m_impl->display);
+    keel::discard(m_impl->wl.DisplayRoundtrip(m_impl->display));
     if (!m_impl->initialConfigureDone) {
-        (void)m_impl->wl.DisplayRoundtrip(m_impl->display);
+        keel::discard(m_impl->wl.DisplayRoundtrip(m_impl->display));
     }
 
     // Initialize invisible synchronized outer resize border subsurfaces (active in CSD mode)
-    (void)m_impl->resizeBorders.Init(
+    keel::discard(m_impl->resizeBorders.Init(
         &m_impl->wl,
         &m_impl->ext,
         m_impl->compositor,
@@ -1114,7 +1114,7 @@ bool WaylandPlatformWindow::Create(
         m_impl->shm,
         m_impl->viewporter,
         m_impl->surface
-    );
+    ));
 
     // Apply initial configure & HiDPI scale before creating the EGL window surface
     m_impl->ApplyPendingSurfaceState(&ui, /*duringInit=*/true);
@@ -1181,7 +1181,7 @@ bool WaylandPlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32
     if (m_impl->wl.DisplayDispatchPending(m_impl->display) > 0) {
         hadEvents = true;
     }
-    (void)m_impl->wl.DisplayFlush(m_impl->display);
+    keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
 
     const keel::i32 wlFd = m_impl->wl.DisplayGetFd(m_impl->display);
 
@@ -1191,7 +1191,7 @@ bool WaylandPlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32
             hadEvents = true;
         }
     }
-    (void)m_impl->wl.DisplayFlush(m_impl->display);
+    keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     {
         struct pollfd pfd{};
         pfd.fd = wlFd;
@@ -1253,9 +1253,9 @@ bool WaylandPlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32
         }
 
         while (m_impl->wl.DisplayPrepareRead(m_impl->display) != 0) {
-            (void)m_impl->wl.DisplayDispatchPending(m_impl->display);
+            keel::discard(m_impl->wl.DisplayDispatchPending(m_impl->display));
         }
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
 
         struct pollfd fds[2]{};
         fds[0].fd = wlFd;
@@ -1276,7 +1276,7 @@ bool WaylandPlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32
             }
             if ((fds[0].revents & POLLIN) != 0) {
                 if (m_impl->wl.DisplayReadEvents(m_impl->display) == 0) {
-                    (void)m_impl->wl.DisplayDispatchPending(m_impl->display);
+                    keel::discard(m_impl->wl.DisplayDispatchPending(m_impl->display));
                 } else {
                     m_impl->closeRequested = true;
                     return false;
@@ -1287,7 +1287,7 @@ bool WaylandPlatformWindow::PumpEvents(Context& ui, bool reactiveMode, keel::i32
             if (nfds == 2 && (fds[1].revents & POLLIN) != 0) {
                 keel::u64 drained = 0u;
                 const keel::isize ignored = ::read(m_impl->wakeFd, &drained, sizeof(drained));
-                (void)ignored;
+                keel::unused(ignored);
             }
         } else {
             m_impl->wl.DisplayCancelRead(m_impl->display);
@@ -1311,7 +1311,7 @@ void WaylandPlatformWindow::WakeUp() noexcept {
     if (m_impl && m_impl->wakeFd >= 0) {
         const keel::u64 one = 1u;
         const keel::isize ignored = ::write(m_impl->wakeFd, &one, sizeof(one));
-        (void)ignored;
+        keel::unused(ignored);
     }
 }
 
@@ -1344,7 +1344,7 @@ void WaylandPlatformWindow::SwapBuffers() noexcept {
 
     m_impl->egl.SwapBuffers();
     if (m_impl->display) {
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     }
 }
 
@@ -1427,7 +1427,7 @@ void WaylandPlatformWindow::SetTitle(keel::StringRef title) noexcept {
     arg[0].s = titleStr.c_str();
     m_impl->wl.MarshalVoid(m_impl->xdgToplevel, kXdgToplevelSetTitle, arg);
     if (m_impl->display) {
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     }
 }
 
@@ -1435,7 +1435,7 @@ void WaylandPlatformWindow::Minimize() noexcept {
     if (!m_impl || !m_impl->xdgToplevel) return;
     m_impl->wl.MarshalVoid(m_impl->xdgToplevel, kXdgToplevelSetMinimized);
     if (m_impl->display) {
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     }
 }
 
@@ -1443,7 +1443,7 @@ void WaylandPlatformWindow::Maximize() noexcept {
     if (!m_impl || !m_impl->xdgToplevel) return;
     m_impl->wl.MarshalVoid(m_impl->xdgToplevel, kXdgToplevelSetMaximized);
     if (m_impl->display) {
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     }
 }
 
@@ -1451,7 +1451,7 @@ void WaylandPlatformWindow::Restore() noexcept {
     if (!m_impl || !m_impl->xdgToplevel) return;
     m_impl->wl.MarshalVoid(m_impl->xdgToplevel, kXdgToplevelUnsetMaximized);
     if (m_impl->display) {
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     }
 }
 
@@ -1507,7 +1507,7 @@ bool WaylandPlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
         m_impl->wl.MarshalVoid(m_impl->surface, kWlSurfaceCommit);
     }
     if (m_impl->display) {
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     }
     if (!enabled) {
         m_impl->input.ClearResizeCursorOverride();
@@ -1526,7 +1526,7 @@ void WaylandPlatformWindow::StartSystemMove() noexcept {
     args[1].u = serial;
     m_impl->wl.MarshalVoid(m_impl->xdgToplevel, kXdgToplevelMove, args);
     if (m_impl->display) {
-        (void)m_impl->wl.DisplayFlush(m_impl->display);
+        keel::discard(m_impl->wl.DisplayFlush(m_impl->display));
     }
     if (m_impl->activeUi) {
         m_impl->activeUi->ResetMouseButtonsAfterModalDialog();

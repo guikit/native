@@ -470,13 +470,13 @@ struct WaylandClientApi {
 
     void MarshalVoid(void* proxy, keel::u32 opcode, wl_argument* args = nullptr) const noexcept {
         auto* p = reinterpret_cast<wl_proxy*>(proxy);
-        (void)Marshal(p, opcode, nullptr, ProxyGetVersion(p), 0u, args);
+        keel::discard(Marshal(p, opcode, nullptr, ProxyGetVersion(p), 0u, args));
     }
 
     void MarshalDestroy(void* proxy, keel::u32 opcode) const noexcept {
         if (!proxy) return;
         auto* p = reinterpret_cast<wl_proxy*>(proxy);
-        (void)Marshal(p, opcode, nullptr, ProxyGetVersion(p), kWlMarshalFlagDestroy, nullptr);
+        keel::discard(Marshal(p, opcode, nullptr, ProxyGetVersion(p), kWlMarshalFlagDestroy, nullptr));
     }
 
     template <typename T>
@@ -488,11 +488,11 @@ struct WaylandClientApi {
 
     template <typename Listener>
     void AddListener(void* proxy, const Listener* listener, void* data) const noexcept {
-        (void)ProxyAddListener(
+        keel::discard(ProxyAddListener(
             reinterpret_cast<wl_proxy*>(proxy),
             reinterpret_cast<void (**)(void)>(const_cast<Listener*>(listener)),
             data
-        );
+        ));
     }
 };
 
