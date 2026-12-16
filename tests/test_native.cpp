@@ -279,7 +279,7 @@ void main() {
                 ui.BeginFrame({400.0f, 300.0f}, 1.0f);
                 if (auto col = guikit::Column(ui, {.gap = 8.0f, .padding = Padding::All(16.0f)})) {
                     guikit::Heading(ui, {.label = "Native ES3 Smoke Test"});
-                    (void)guikit::Button(ui, {.text = "Click Me", .variant = UiVariant::Primary});
+                    keel::discard(guikit::Button(ui, {.text = "Click Me", .variant = UiVariant::Primary}));
                     guikit::Tag(ui, "ES3 OK", {.variant = UiVariant::Success});
                 }
                 ui.EndFrame(glCanvas);
@@ -428,12 +428,12 @@ void main() {
                 ui.BeginFrame({400.0f, 300.0f}, 1.0f);
                 if (auto card = guikit::Card(ui, {.gap = 8.0f, .padding = Padding::All(14.0f), .surface = SurfaceRole::Raised})) {
                     guikit::Heading(ui, {.label = "Glass x Gradient Smoke"});
-                    (void)guikit::Button(ui, {.text = "Refract", .variant = UiVariant::Primary});
-                    (void)guikit::Button(ui, {
+                    keel::discard(guikit::Button(ui, {.text = "Refract", .variant = UiVariant::Primary}));
+                    keel::discard(guikit::Button(ui, {
                         .text = "Custom Grad",
                         .background = StateColor::LinearGradient(Color::Hex(0x6366F1FF), Color::Hex(0x06B6D4FF), 135.0f)
-                    });
-                    (void)guikit::Slider(ui, sliderVal, 0.0f, 100.0f);
+                    }));
+                    keel::discard(guikit::Slider(ui, sliderVal, 0.0f, 100.0f));
                 }
                 ui.EndFrame(glCanvas);
                 nativeWin->SwapBuffers();
@@ -444,13 +444,13 @@ void main() {
                     const keel::u32 rh = 260u + step * 13u;
                     ui.BeginFrame({keel::as<keel::f32>(rw), keel::as<keel::f32>(rh)}, 1.0f);
                     if (auto card = guikit::Card(ui, {.padding = Padding::All(10.0f), .surface = SurfaceRole::Raised})) {
-                        (void)guikit::Button(ui, {.text = "Resize Glass", .variant = UiVariant::Primary});
+                        keel::discard(guikit::Button(ui, {.text = "Resize Glass", .variant = UiVariant::Primary}));
                     }
                     ui.EndFrame(glCanvas);
                 }
                 ui.BeginFrame({560.0f, 540.0f}, 1.0f);
                 if (auto card = guikit::Card(ui, {.padding = Padding::All(10.0f), .surface = SurfaceRole::Raised})) {
-                    (void)guikit::Button(ui, {.text = "Grow Glass Cap", .variant = UiVariant::Primary});
+                    keel::discard(guikit::Button(ui, {.text = "Grow Glass Cap", .variant = UiVariant::Primary}));
                 }
                 ui.EndFrame(glCanvas);
                 nativeWin->SwapBuffers();
@@ -464,7 +464,7 @@ void main() {
                 ui.BeginFrame({400.0f, 300.0f}, 1.0f);
                 if (auto card = guikit::Card(ui, {.gap = 8.0f, .padding = Padding::All(14.0f), .surface = SurfaceRole::Raised})) {
                     guikit::Heading(ui, {.label = "Luminous Gradient Smoke"});
-                    (void)guikit::Button(ui, {.text = "Deploy", .variant = UiVariant::Primary});
+                    keel::discard(guikit::Button(ui, {.text = "Deploy", .variant = UiVariant::Primary}));
                 }
                 ui.EndFrame(glCanvas);
                 nativeWin->SwapBuffers();
