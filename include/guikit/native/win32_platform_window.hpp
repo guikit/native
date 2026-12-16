@@ -51,6 +51,8 @@ public:
     void Minimize() noexcept override;
     void Maximize() noexcept override;
     void Restore() noexcept override;
+    void Focus() noexcept override;
+    void AllowForegroundTransfer() noexcept override;
     void RequestClose() noexcept override;
     [[nodiscard]] bool IsMaximized() const noexcept override;
     [[nodiscard]] bool IsFocused() const noexcept override;

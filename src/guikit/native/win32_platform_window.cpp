@@ -2250,6 +2250,21 @@ void Win32PlatformWindow::Restore() noexcept {
     }
 }
 
+void Win32PlatformWindow::Focus() noexcept {
+    if (m_impl && m_impl->hwnd) {
+        if (::IsIconic(m_impl->hwnd) != FALSE) {
+            keel::discard(::ShowWindow(m_impl->hwnd, SW_RESTORE));
+        }
+        keel::discard(::SetForegroundWindow(m_impl->hwnd));
+        keel::discard(::BringWindowToTop(m_impl->hwnd));
+        keel::discard(::SetFocus(m_impl->hwnd));
+    }
+}
+
+void Win32PlatformWindow::AllowForegroundTransfer() noexcept {
+    keel::discard(::AllowSetForegroundWindow(0xFFFFFFFFu));
+}
+
 void Win32PlatformWindow::RequestClose() noexcept {
     if (m_impl && m_impl->hwnd) {
         keel::discard(::PostMessageW(m_impl->hwnd, WM_CLOSE, 0, 0));
@@ -2710,6 +2725,8 @@ void Win32PlatformWindow::SetWindowIcon(PixelRef) noexcept {}
 void Win32PlatformWindow::Minimize() noexcept {}
 void Win32PlatformWindow::Maximize() noexcept {}
 void Win32PlatformWindow::Restore() noexcept {}
+void Win32PlatformWindow::Focus() noexcept {}
+void Win32PlatformWindow::AllowForegroundTransfer() noexcept {}
 void Win32PlatformWindow::RequestClose() noexcept {}
 bool Win32PlatformWindow::IsMaximized() const noexcept { return false; }
 bool Win32PlatformWindow::IsFocused() const noexcept { return true; }
