@@ -1,5 +1,6 @@
 #include "guikit/native/win32_platform_window.hpp"
 #include "scancode_keymap.hpp"
+#include "keel/fs.h"
 
 #if defined(_WIN32)
 
@@ -534,6 +535,54 @@ void ApplyDwmDarkTitlebar(HWND hwnd) noexcept {
     }
 }
 
+[[nodiscard]] bool SnapshotClipboardFormatBytes(UINT fmt, keel::Array<keel::u8>& out) {
+    out.clear();
+    if (fmt == 0u || !::IsClipboardFormatAvailable(fmt)) {
+        return false;
+    }
+    HANDLE hData = ::GetClipboardData(fmt);
+    if (!hData) {
+        return false;
+    }
+    const SIZE_T sz = ::GlobalSize(hData);
+    if (sz == 0u) {
+        return false;
+    }
+    const void* src = ::GlobalLock(hData);
+    if (!src) {
+        return false;
+    }
+    out.resize(keel::as<keel::usize>(sz));
+    keel::mem_copy(out.data(), src, keel::as<keel::usize>(sz));
+    ::GlobalUnlock(hData);
+    return true;
+}
+
+void RestoreClipboardFormatBytes(UINT fmt, const keel::Array<keel::u8>& bytes) {
+    if (fmt == 0u || bytes.empty()) {
+        return;
+    }
+    HGLOBAL hMem = ::GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+    if (!hMem) {
+        return;
+    }
+    void* dst = ::GlobalLock(hMem);
+    if (!dst) {
+        ::GlobalFree(hMem);
+        return;
+    }
+    keel::mem_copy(dst, bytes.data(), bytes.size());
+    ::GlobalUnlock(hMem);
+    if (!::SetClipboardData(fmt, hMem)) {
+        ::GlobalFree(hMem);
+    }
+}
+
+[[nodiscard]] UINT PreferredDropEffectFormat() noexcept {
+    static UINT s_fmt = ::RegisterClipboardFormatW(L"Preferred DropEffect");
+    return s_fmt;
+}
+
 [[nodiscard]] keel::String ReadWin32Clipboard(HWND hwnd) {
     if (!::OpenClipboard(hwnd)) {
         return {};
@@ -555,6 +604,12 @@ void WriteWin32Clipboard(HWND hwnd, keel::StringRef utf8) {
     if (!::OpenClipboard(hwnd)) {
         return;
     }
+    const UINT dropEffFmt = PreferredDropEffectFormat();
+    keel::Array<keel::u8> savedDrop{};
+    keel::Array<keel::u8> savedEffect{};
+    keel::discard(SnapshotClipboardFormatBytes(CF_HDROP, savedDrop));
+    keel::discard(SnapshotClipboardFormatBytes(dropEffFmt, savedEffect));
+
     ::EmptyClipboard();
     const keel::Array<wchar_t> wide = Utf8ToWideZ(utf8);
     const keel::usize byteCount = wide.size() * sizeof(wchar_t);
@@ -569,6 +624,154 @@ void WriteWin32Clipboard(HWND hwnd, keel::StringRef utf8) {
             }
         } else {
             ::GlobalFree(hMem);
+        }
+    }
+    RestoreClipboardFormatBytes(CF_HDROP, savedDrop);
+    RestoreClipboardFormatBytes(dropEffFmt, savedEffect);
+    ::CloseClipboard();
+}
+
+[[nodiscard]] FileClipboardData ReadWin32ClipboardFiles(HWND hwnd, bool& outLockFailed) {
+    FileClipboardData out{};
+    outLockFailed = false;
+    if (!::IsClipboardFormatAvailable(CF_HDROP)) {
+        return out;
+    }
+    if (!::OpenClipboard(hwnd)) {
+        outLockFailed = true;
+        return out;
+    }
+    if (::IsClipboardFormatAvailable(CF_HDROP)) {
+        HANDLE hDrop = ::GetClipboardData(CF_HDROP);
+        if (hDrop) {
+            const SIZE_T totalBytes = ::GlobalSize(hDrop);
+            const auto* raw = static_cast<const keel::u8*>(::GlobalLock(hDrop));
+            if (raw && totalBytes >= sizeof(DROPFILES)) {
+                DROPFILES df{};
+                keel::mem_copy(&df, raw, sizeof(DROPFILES));
+                if (df.pFiles >= sizeof(DROPFILES) && df.pFiles < totalBytes) {
+                    const keel::usize availBytes = keel::as<keel::usize>(totalBytes - df.pFiles);
+                    if (df.fWide != FALSE) {
+                        const auto* wcur = reinterpret_cast<const wchar_t*>(raw + df.pFiles);
+                        const keel::usize maxWchars = availBytes / sizeof(wchar_t);
+                        keel::usize pos = 0u;
+                        while (pos < maxWchars && wcur[pos] != L'\0') {
+                            keel::usize len = 0u;
+                            while ((pos + len) < maxWchars && wcur[pos + len] != L'\0') {
+                                ++len;
+                            }
+                            if (len > 0u) {
+                                keel::String utf8 = WideToUtf8(wcur + pos, keel::as<keel::i32>(len));
+                                if (!utf8.empty()) {
+                                    out.paths.push_back(keel::path_normalize(utf8.as_ref()));
+                                }
+                            }
+                            pos += len + 1u;
+                        }
+                    } else {
+                        const auto* ccur = reinterpret_cast<const char*>(raw + df.pFiles);
+                        keel::usize pos = 0u;
+                        while (pos < availBytes && ccur[pos] != '\0') {
+                            keel::usize len = 0u;
+                            while ((pos + len) < availBytes && ccur[pos + len] != '\0') {
+                                ++len;
+                            }
+                            if (len > 0u) {
+                                out.paths.push_back(keel::path_normalize(keel::StringRef(ccur + pos, len)));
+                            }
+                            pos += len + 1u;
+                        }
+                    }
+                }
+            }
+            if (raw) {
+                ::GlobalUnlock(hDrop);
+            }
+        }
+    }
+    if (!out.paths.empty()) {
+        out.op = FileClipboardOp::Copy;
+        const UINT dropEffFmt = PreferredDropEffectFormat();
+        if (dropEffFmt != 0u && ::IsClipboardFormatAvailable(dropEffFmt)) {
+            HANDLE hEff = ::GetClipboardData(dropEffFmt);
+            if (hEff && ::GlobalSize(hEff) >= sizeof(DWORD)) {
+                const auto* effPtr = static_cast<const DWORD*>(::GlobalLock(hEff));
+                if (effPtr) {
+                    if ((*effPtr & DROPEFFECT_MOVE) != 0u) {
+                        out.op = FileClipboardOp::Cut;
+                    }
+                    ::GlobalUnlock(hEff);
+                }
+            }
+        }
+    }
+    ::CloseClipboard();
+    return out;
+}
+
+void WriteWin32ClipboardFiles(HWND hwnd, const FileClipboardData& data) {
+    if (!::OpenClipboard(hwnd)) {
+        return;
+    }
+    keel::Array<keel::u8> savedText{};
+    keel::discard(SnapshotClipboardFormatBytes(CF_UNICODETEXT, savedText));
+
+    ::EmptyClipboard();
+    RestoreClipboardFormatBytes(CF_UNICODETEXT, savedText);
+
+    if (data.HasFiles()) {
+        keel::Array<wchar_t> wideList;
+        for (keel::usize i = 0u; i < data.paths.size(); ++i) {
+            if (data.paths[i].empty()) {
+                continue;
+            }
+            keel::String native = keel::path_normalize(data.paths[i].as_ref());
+            for (keel::usize c = 0u; c < native.size(); ++c) {
+                if (native[c] == '/') {
+                    native[c] = '\\';
+                }
+            }
+            const keel::Array<wchar_t> wz = Utf8ToWideZ(native.as_ref());
+            for (keel::usize w = 0u; w < wz.size(); ++w) {
+                wideList.push_back(wz[w]);
+            }
+        }
+        if (!wideList.empty()) {
+            wideList.push_back(L'\0'); // Double-null terminator
+            const keel::usize dropBytes = sizeof(DROPFILES) + wideList.size() * sizeof(wchar_t);
+            HGLOBAL hDrop = ::GlobalAlloc(GMEM_MOVEABLE, dropBytes);
+            if (hDrop) {
+                auto* dst = static_cast<keel::u8*>(::GlobalLock(hDrop));
+                if (dst) {
+                    DROPFILES df{};
+                    df.pFiles = keel::as<DWORD>(sizeof(DROPFILES));
+                    df.fWide = TRUE;
+                    keel::mem_copy(dst, &df, sizeof(DROPFILES));
+                    keel::mem_copy(dst + sizeof(DROPFILES), wideList.data(), wideList.size() * sizeof(wchar_t));
+                    ::GlobalUnlock(hDrop);
+                    if (!::SetClipboardData(CF_HDROP, hDrop)) {
+                        ::GlobalFree(hDrop);
+                    }
+                } else {
+                    ::GlobalFree(hDrop);
+                }
+            }
+            const UINT dropEffFmt = PreferredDropEffectFormat();
+            if (dropEffFmt != 0u) {
+                HGLOBAL hEff = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+                if (hEff) {
+                    auto* effDst = static_cast<DWORD*>(::GlobalLock(hEff));
+                    if (effDst) {
+                        *effDst = (data.op == FileClipboardOp::Cut) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+                        ::GlobalUnlock(hEff);
+                        if (!::SetClipboardData(dropEffFmt, hEff)) {
+                            ::GlobalFree(hEff);
+                        }
+                    } else {
+                        ::GlobalFree(hEff);
+                    }
+                }
+            }
         }
     }
     ::CloseClipboard();
@@ -729,6 +932,39 @@ struct Win32PlatformWindow::Impl {
     CursorType activeCursor{CursorType::Default};
     HCURSOR cursors[kCursorTypeCount]{};
 
+    DWORD cachedClipFilesSeq{0u};
+    bool cachedClipFilesValid{false};
+    FileClipboardData cachedClipFiles{};
+
+    [[nodiscard]] FileClipboardData ReadClipboardFilesCached() {
+        if (!::IsClipboardFormatAvailable(CF_HDROP)) {
+            cachedClipFiles.Clear();
+            cachedClipFilesSeq = ::GetClipboardSequenceNumber();
+            cachedClipFilesValid = (cachedClipFilesSeq != 0u);
+            return {};
+        }
+        const DWORD seq = ::GetClipboardSequenceNumber();
+        if (cachedClipFilesValid && seq != 0u && seq == cachedClipFilesSeq) {
+            return cachedClipFiles.Clone();
+        }
+        bool lockFailed = false;
+        FileClipboardData fresh = ReadWin32ClipboardFiles(hwnd, lockFailed);
+        if (lockFailed) {
+            return cachedClipFilesValid ? cachedClipFiles.Clone() : FileClipboardData{};
+        }
+        cachedClipFiles = fresh.Clone();
+        cachedClipFilesSeq = ::GetClipboardSequenceNumber();
+        cachedClipFilesValid = (cachedClipFilesSeq != 0u);
+        return fresh;
+    }
+
+    void WriteClipboardFilesCached(const FileClipboardData& files) {
+        WriteWin32ClipboardFiles(hwnd, files);
+        cachedClipFiles = files.Clone();
+        cachedClipFilesSeq = ::GetClipboardSequenceNumber();
+        cachedClipFilesValid = (cachedClipFilesSeq != 0u);
+    }
+
     void ApplyIconPixels(PixelRef pixels) noexcept {
         if (!hwnd || pixels.Empty()) {
             return;
@@ -795,6 +1031,9 @@ struct Win32PlatformWindow::Impl {
         liveResizeDirty = false;
         liveResizeRenderPosted = false;
         liveResizePacingValid = false;
+        cachedClipFilesValid = false;
+        cachedClipFilesSeq = 0u;
+        cachedClipFiles.Clear();
         liveResizeTimerActive = false;
         liveResizeDwmSync = false;
         lastLiveResizeQpcVBlank = 0u;
@@ -2025,6 +2264,11 @@ bool Win32PlatformWindow::Create(
     ui.SetClipboardCallbacks(
         [rawHwnd]() -> keel::String { return ReadWin32Clipboard(rawHwnd); },
         [rawHwnd](keel::StringRef txt) { WriteWin32Clipboard(rawHwnd, txt); }
+    );
+    Impl* implPtr = m_impl.get();
+    ui.SetFileClipboardCallbacks(
+        [implPtr]() -> FileClipboardData { return implPtr->ReadClipboardFilesCached(); },
+        [implPtr](const FileClipboardData& files) { implPtr->WriteClipboardFilesCached(files); }
     );
 
     const keel::i32 showCmd = desc.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;

@@ -221,6 +221,42 @@ int main() {
             ui.SetClipboardText("GuiKit Native UTF-8 ✓");
             CHECK(ui.GetClipboardText() == "GuiKit Native UTF-8 ✓");
 
+#if defined(GUIKIT_NATIVE_HAS_WIN32)
+            // Verify Win32 CF_HDROP + Preferred DropEffect file clipboard round-trip
+            // coexists orthogonally with CF_UNICODETEXT in both directions.
+            {
+                keel::String clipPaths[2] = {
+                    keel::String::from("C:/tmp/alpha.txt"),
+                    keel::String::from("C:/tmp/folder_b")
+                };
+                ui.SetClipboardFiles(FileClipboardOp::Copy, keel::ArrayRef<keel::String>(clipPaths, 2u));
+                CHECK(ui.GetClipboardText() == "GuiKit Native UTF-8 ✓");
+                const FileClipboardData gotCopy = ui.GetClipboardFiles();
+                CHECK(gotCopy.op == FileClipboardOp::Copy);
+                CHECK(gotCopy.paths.size() == 2u);
+                if (gotCopy.paths.size() == 2u) {
+                    CHECK(gotCopy.paths[0u] == "C:/tmp/alpha.txt");
+                    CHECK(gotCopy.paths[1u] == "C:/tmp/folder_b");
+                }
+                // Sequence-number cached reads stay identical across repeated queries
+                CHECK(gotCopy.Equals(ui.GetClipboardFiles()));
+                CHECK(gotCopy.Equals(ui.GetClipboardFiles()));
+
+                ui.SetClipboardFile(FileClipboardOp::Cut, "C:/tmp/cut_me.m");
+                ui.SetClipboardText("Preserved after file cut");
+                CHECK(ui.GetClipboardText() == "Preserved after file cut");
+                const FileClipboardData gotCut = ui.GetClipboardFiles();
+                CHECK(gotCut.op == FileClipboardOp::Cut);
+                CHECK(gotCut.paths.size() == 1u);
+                if (!gotCut.paths.empty()) {
+                    CHECK(gotCut.paths[0u] == "C:/tmp/cut_me.m");
+                }
+                ui.ClearClipboardFiles();
+                CHECK(!ui.HasClipboardFiles());
+                CHECK(ui.GetClipboardText() == "Preserved after file cut");
+            }
+#endif
+
             // Measure text & render full immediate-mode UI frame + custom path + pixels + image + GPU shader pass
             const Vec2 tm = glCanvas.MeasureText("Hello ES3", 16.0f);
             CHECK(tm.x > 20.0f && tm.y > 10.0f);
