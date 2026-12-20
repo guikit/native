@@ -1521,6 +1521,9 @@ void WaylandPlatformWindow::StartSystemMove() noexcept {
     const keel::u32 serial = m_impl->input.GetLastPointerSerial();
     if (!seat || serial == 0u) return;
 
+    if (m_impl->activeUi && m_impl->activeUi->HasOpenTransientOverlay()) {
+        m_impl->activeUi->DismissTransientOverlays();
+    }
     wl_argument args[2]{};
     args[0].o = reinterpret_cast<wl_object*>(seat);
     args[1].u = serial;
@@ -1543,6 +1546,9 @@ void WaylandPlatformWindow::StartSystemResize(WindowHitRegion edge) noexcept {
     CursorType fallbackCur = CursorType::Default;
     if (!WaylandInput::MapHitRegionToResizeEdge(edge, wlEdge, shape, fallbackCur)) {
         return;
+    }
+    if (m_impl->activeUi && m_impl->activeUi->HasOpenTransientOverlay()) {
+        m_impl->activeUi->DismissTransientOverlays();
     }
     m_impl->StartResizeWithSerial(serial, wlEdge);
     if (m_impl->activeUi) {

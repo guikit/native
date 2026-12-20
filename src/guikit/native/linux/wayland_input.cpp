@@ -562,6 +562,9 @@ void WaylandInput::OnPointerButton(void* data, wl_pointer*, keel::u32 serial, ke
                 CursorType fallbackCur = CursorType::Default;
                 if (MapHitRegionToResizeEdge(borderReg, edge, shape, fallbackCur)) {
                     if (self->m_host.ui) {
+                        if (self->m_host.ui->HasOpenTransientOverlay()) {
+                            self->m_host.ui->DismissTransientOverlays();
+                        }
                         self->m_host.ui->OnMouseMove({-10000.0f, -10000.0f});
                     }
                     self->m_host.startResize(self->m_host.userData, serial, edge);
@@ -583,6 +586,9 @@ void WaylandInput::OnPointerButton(void* data, wl_pointer*, keel::u32 serial, ke
         CursorType fallbackCur = CursorType::Default;
         if (MapHitRegionToResizeEdge(reg, edge, shape, fallbackCur)) {
             if (self->m_host.ui) {
+                if (self->m_host.ui->HasOpenTransientOverlay()) {
+                    self->m_host.ui->DismissTransientOverlays();
+                }
                 self->m_host.ui->OnMouseMove({-10000.0f, -10000.0f});
             }
             self->m_host.startResize(self->m_host.userData, serial, edge);

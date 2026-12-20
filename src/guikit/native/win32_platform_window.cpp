@@ -1552,6 +1552,9 @@ struct Win32PlatformWindow::Impl {
 
             case WM_ACTIVATE: {
                 const bool nowFocused = (LOWORD(wParam) != WA_INACTIVE);
+                if (!nowFocused && ui) {
+                    ui->DismissTransientOverlays();
+                }
                 if (nowFocused != focused) {
                     focused = nowFocused;
                     if (ui) {
@@ -1749,6 +1752,20 @@ struct Win32PlatformWindow::Impl {
                 }
                 capturedButtons = 0u;
                 return 0;
+
+            case WM_NCLBUTTONDOWN:
+            case WM_NCLBUTTONDBLCLK:
+            case WM_NCRBUTTONDOWN:
+            case WM_NCMBUTTONDOWN:
+            case WM_NCXBUTTONDOWN: {
+                if (ui && ui->HasOpenTransientOverlay()) {
+                    ui->DismissTransientOverlays();
+                    if (callbacks.onLiveResizeRender) {
+                        callbacks.onLiveResizeRender();
+                    }
+                }
+                break;
+            }
 
             case WM_NCMOUSEMOVE: {
                 trackingClientLeave = false;

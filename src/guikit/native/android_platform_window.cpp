@@ -1023,6 +1023,7 @@ struct AndroidPlatformWindow::Impl {
                 if (keyCode == android_detail::kKeycodeBack) {
                     const bool interceptBack =
                         ui.GetOpenPopupId().IsValid() ||
+                        ui.HasOpenPopover() ||
                         ui.HasModalAboveCurrentScope() ||
                         ui.WantsTextInput() ||
                         ui.GetFocusedId().IsValid();

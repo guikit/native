@@ -1118,6 +1118,9 @@ struct X11PlatformWindow::Impl {
                     CursorType resizeCur = CursorType::Default;
                     X11Long dir = -1;
                     if (MapResizeRegionToX11(reg, resizeCur, dir)) {
+                        if (ui.HasOpenTransientOverlay()) {
+                            ui.DismissTransientOverlays();
+                        }
                         ui.OnMouseMove({-10000.0f, -10000.0f});
                         StartMoveResizeAction(dir);
                         break;
@@ -1737,6 +1740,9 @@ bool X11PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
 
 void X11PlatformWindow::StartSystemMove() noexcept {
     if (!m_impl) return;
+    if (m_impl->activeUi && m_impl->activeUi->HasOpenTransientOverlay()) {
+        m_impl->activeUi->DismissTransientOverlays();
+    }
     m_impl->StartMoveResizeAction(8); // _NET_WM_MOVERESIZE_MOVE
     if (m_impl->activeUi) {
         m_impl->activeUi->ResetMouseButtonsAfterModalDialog();
@@ -1748,6 +1754,9 @@ void X11PlatformWindow::StartSystemResize(WindowHitRegion edge) noexcept {
     CursorType ignoredCur = CursorType::Default;
     X11Long dir = -1;
     if (Impl::MapResizeRegionToX11(edge, ignoredCur, dir)) {
+        if (m_impl->activeUi && m_impl->activeUi->HasOpenTransientOverlay()) {
+            m_impl->activeUi->DismissTransientOverlays();
+        }
         m_impl->StartMoveResizeAction(dir);
         if (m_impl->activeUi) {
             m_impl->activeUi->ResetMouseButtonsAfterModalDialog();
