@@ -63,6 +63,8 @@ public:
     void SetWindowBorderColor(keel::Optional<Color> color) noexcept override;
     void StartSystemMove() noexcept override;
     void StartSystemResize(WindowHitRegion edge) noexcept override;
+    [[nodiscard]] bool HasOuterResizeFrame() const noexcept override;
+    [[nodiscard]] keel::f32 GetTopFrameOverlapDp() const noexcept override;
 
     [[nodiscard]] bool SupportsFileDialogs() const noexcept override;
     FileDialogResult ShowFileDialog(const FileDialogOptions& opts) override;

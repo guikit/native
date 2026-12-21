@@ -93,6 +93,7 @@ using PfnGetDpiForWindow = UINT(WINAPI*)(HWND);
 using PfnGetDpiForSystem = UINT(WINAPI*)();
 using PfnAdjustWindowRectExForDpi = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
 using PfnDwmSetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+using PfnDwmGetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
 struct Win32DwmMargins {
     keel::i32 cxLeftWidth;
     keel::i32 cxRightWidth;
@@ -288,13 +289,18 @@ void ClientDpToOuterSize(
 ) noexcept {
     const keel::i32 physW = ScaleDpToPhys(dpW, dpi, highDpi);
     const keel::i32 physH = ScaleDpToPhys(dpH, dpi, highDpi);
-    if (customTitleBar || fullscreen) {
+    if (fullscreen || (style & WS_POPUP) != 0u) {
         outW = physW;
         outH = physH;
         return;
     }
     RECT rc{0, 0, physW, physH};
     AdjustOuterRectForDpi(rc, style, exStyle, dpi);
+    if (customTitleBar) {
+        // Top non-client caption is removed (rgrc[0].top = origTop in WM_NCCALCSIZE);
+        // preserve left, right, and bottom frame insets so ClientRect sits inside DWM's border.
+        rc.top = 0;
+    }
     outW = keel::max(1, keel::as<keel::i32>(rc.right - rc.left));
     outH = keel::max(1, keel::as<keel::i32>(rc.bottom - rc.top));
 }
@@ -882,6 +888,9 @@ struct Win32PlatformWindow::Impl {
     PfnDwmIsCompositionEnabled dwmIsCompositionEnabled{nullptr};
     PfnDwmExtendFrameIntoClientArea dwmExtendFrameIntoClientArea{nullptr};
     PfnDwmSetWindowAttribute dwmSetWindowAttribute{nullptr};
+    PfnDwmGetWindowAttribute dwmGetWindowAttribute{nullptr};
+    keel::u32 visibleFrameBorderPx{0u};
+    bool dwmBorderSuppressed{false};
 
     bool immProbed{false};
     keel::Optional<keel::DynLib> imm32Lib;
@@ -1057,6 +1066,19 @@ struct Win32PlatformWindow::Impl {
             dwmIsCompositionEnabled = dwmLib->symbol<PfnDwmIsCompositionEnabled>("DwmIsCompositionEnabled");
             dwmExtendFrameIntoClientArea = dwmLib->symbol<PfnDwmExtendFrameIntoClientArea>("DwmExtendFrameIntoClientArea");
             dwmSetWindowAttribute = dwmLib->symbol<PfnDwmSetWindowAttribute>("DwmSetWindowAttribute");
+            dwmGetWindowAttribute = dwmLib->symbol<PfnDwmGetWindowAttribute>("DwmGetWindowAttribute");
+        }
+    }
+
+    void RefreshVisibleFrameBorderPx() noexcept {
+        visibleFrameBorderPx = 0u;
+        if (!hwnd) return;
+        EnsureDwmLoaded();
+        if (!dwmGetWindowAttribute) return;
+        // DWMWA_VISIBLE_FRAME_BORDER_THICKNESS = 37 (Windows 11+)
+        UINT bt = 0u;
+        if (SUCCEEDED(dwmGetWindowAttribute(hwnd, 37u, &bt, sizeof(bt)))) {
+            visibleFrameBorderPx = keel::as<keel::u32>(bt);
         }
     }
 
@@ -1457,6 +1479,7 @@ struct Win32PlatformWindow::Impl {
         dpiScale = highDpi ? (keel::as<keel::f32>(dpi) / 96.0f) : 1.0f;
         if (dpiScale < 0.5f) dpiScale = 1.0f;
         pixelsPerMm = QueryWindowPixelsPerMm(hwnd, dpiScale);
+        RefreshVisibleFrameBorderPx();
     }
 
     void HandleMouseButtonDown(MouseButton btn, keel::u8 mask, LPARAM lp) {
@@ -1505,12 +1528,22 @@ struct Win32PlatformWindow::Impl {
             case WM_NCCALCSIZE: {
                 if (customTitleBar && !fullscreen && wParam == TRUE) {
                     auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-                    if (params && ::IsZoomed(hWnd) != FALSE) {
-                        HMONITOR hmon = ::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
-                        MONITORINFO mi{};
-                        mi.cbSize = sizeof(mi);
-                        if (hmon && ::GetMonitorInfoW(hmon, &mi)) {
-                            params->rgrc[0] = mi.rcWork;
+                    if (params) {
+                        if (::IsZoomed(hWnd) != FALSE) {
+                            HMONITOR hmon = ::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+                            MONITORINFO mi{};
+                            mi.cbSize = sizeof(mi);
+                            if (hmon && ::GetMonitorInfoW(hmon, &mi)) {
+                                params->rgrc[0] = mi.rcWork;
+                            }
+                            return 0;
+                        }
+                        const DWORD winStyle = keel::as<DWORD>(::GetWindowLongPtrW(hWnd, GWL_STYLE));
+                        if ((winStyle & WS_POPUP) == 0u) {
+                            const LONG origTop = params->rgrc[0].top;
+                            const LRESULT defRes = ::DefWindowProcW(hWnd, msg, wParam, lParam);
+                            params->rgrc[0].top = origTop;
+                            return defRes;
                         }
                     }
                     return 0;
@@ -1520,6 +1553,27 @@ struct Win32PlatformWindow::Impl {
 
             case WM_NCHITTEST: {
                 if (customTitleBar && !fullscreen) {
+                    const DWORD winStyle = keel::as<DWORD>(::GetWindowLongPtrW(hWnd, GWL_STYLE));
+                    const bool hasSystemResizeFrame =
+                        ((winStyle & WS_POPUP) == 0u) &&
+                        ((winStyle & WS_THICKFRAME) != 0u) &&
+                        (::IsZoomed(hWnd) == FALSE);
+                    if (hasSystemResizeFrame) {
+                        const LRESULT defHit = ::DefWindowProcW(hWnd, msg, wParam, lParam);
+                        switch (defHit) {
+                            case HTLEFT:
+                            case HTRIGHT:
+                            case HTTOP:
+                            case HTBOTTOM:
+                            case HTTOPLEFT:
+                            case HTTOPRIGHT:
+                            case HTBOTTOMLEFT:
+                            case HTBOTTOMRIGHT:
+                                return defHit;
+                            default:
+                                break;
+                        }
+                    }
                     POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                     ::ScreenToClient(hWnd, &pt);
                     const keel::f32 safeDpi = (dpiScale > 0.1f) ? dpiScale : 1.0f;
@@ -2586,8 +2640,12 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
             prevClientOrigin.x + curClientW,
             prevClientOrigin.y + curClientH
         };
-        if (!enabled) {
+        if ((style & WS_POPUP) == 0u) {
+            const LONG savedTop = outerRc.top;
             AdjustOuterRectForDpi(outerRc, style, exStyle, dpi);
+            if (enabled) {
+                outerRc.top = savedTop;
+            }
         }
         keel::i32 targetX = keel::as<keel::i32>(outerRc.left);
         keel::i32 targetY = keel::as<keel::i32>(outerRc.top);
@@ -2650,6 +2708,7 @@ bool Win32PlatformWindow::SetCustomTitleBar(bool enabled) noexcept {
         m_impl->ui->InvalidateAll();
         m_impl->ui->RequestRepaint(2);
     }
+    m_impl->RefreshVisibleFrameBorderPx();
     return true;
 }
 
@@ -2673,7 +2732,13 @@ void Win32PlatformWindow::SetWindowBorderColor(keel::Optional<Color> color) noex
     if (!m_impl || !m_impl->hwnd) return;
     m_impl->EnsureDwmLoaded();
     if (!m_impl->dwmSetWindowAttribute) return;
-    // DWMWA_BORDER_COLOR = 34 (Windows 11+; COLORREF 0x00BBGGRR, 0xFFFFFFFF = DWMWA_COLOR_DEFAULT)
+    // DWMWA_BORDER_COLOR = 34 (Windows 11+; COLORREF 0x00BBGGRR, 0xFFFFFFFF = DWMWA_COLOR_DEFAULT, 0xFFFFFFFE = DWMWA_COLOR_NONE)
+    if (color.has_value() && color->a == 0u) {
+        DWORD ref = 0xFFFFFFFEu; // DWMWA_COLOR_NONE
+        const HRESULT hr = m_impl->dwmSetWindowAttribute(m_impl->hwnd, 34u, &ref, sizeof(ref));
+        m_impl->dwmBorderSuppressed = SUCCEEDED(hr);
+        return;
+    }
     DWORD ref = 0xFFFFFFFFu;
     if (color.has_value() && color->a > 0u) {
         ref = keel::as<DWORD>(color->r) |
@@ -2681,6 +2746,8 @@ void Win32PlatformWindow::SetWindowBorderColor(keel::Optional<Color> color) noex
               (keel::as<DWORD>(color->b) << 16u);
     }
     keel::discard(m_impl->dwmSetWindowAttribute(m_impl->hwnd, 34u, &ref, sizeof(ref)));
+    m_impl->dwmBorderSuppressed = false;
+    m_impl->RefreshVisibleFrameBorderPx();
 }
 
 void Win32PlatformWindow::StartSystemMove() noexcept {
@@ -2717,6 +2784,32 @@ void Win32PlatformWindow::StartSystemResize(WindowHitRegion edge) noexcept {
     if (m_impl->ui) {
         m_impl->ui->ResetMouseButtonsAfterModalDialog();
     }
+}
+
+bool Win32PlatformWindow::HasOuterResizeFrame() const noexcept {
+    if (!m_impl || !m_impl->hwnd || !m_impl->customTitleBar || m_impl->fullscreen) {
+        return false;
+    }
+    if (::IsZoomed(m_impl->hwnd) != FALSE) {
+        return false;
+    }
+    const DWORD winStyle = keel::as<DWORD>(::GetWindowLongPtrW(m_impl->hwnd, GWL_STYLE));
+    return ((winStyle & WS_POPUP) == 0u) && ((winStyle & WS_THICKFRAME) != 0u);
+}
+
+keel::f32 Win32PlatformWindow::GetTopFrameOverlapDp() const noexcept {
+    if (!m_impl || !m_impl->hwnd || !m_impl->customTitleBar || m_impl->fullscreen) {
+        return 0.0f;
+    }
+    if (::IsZoomed(m_impl->hwnd) != FALSE || m_impl->dwmBorderSuppressed || m_impl->visibleFrameBorderPx == 0u) {
+        return 0.0f;
+    }
+    const DWORD winStyle = keel::as<DWORD>(::GetWindowLongPtrW(m_impl->hwnd, GWL_STYLE));
+    if ((winStyle & WS_POPUP) != 0u) {
+        return 0.0f;
+    }
+    const keel::f32 safeDpi = (m_impl->dpiScale > 0.1f) ? m_impl->dpiScale : 1.0f;
+    return keel::as<keel::f32>(m_impl->visibleFrameBorderPx) / safeDpi;
 }
 
 bool Win32PlatformWindow::SupportsFileDialogs() const noexcept {
@@ -2998,6 +3091,8 @@ void Win32PlatformWindow::SetWindowCornerStyle(WindowCornerStyle) noexcept {}
 void Win32PlatformWindow::SetWindowBorderColor(keel::Optional<Color>) noexcept {}
 void Win32PlatformWindow::StartSystemMove() noexcept {}
 void Win32PlatformWindow::StartSystemResize(WindowHitRegion) noexcept {}
+bool Win32PlatformWindow::HasOuterResizeFrame() const noexcept { return false; }
+keel::f32 Win32PlatformWindow::GetTopFrameOverlapDp() const noexcept { return 0.0f; }
 bool Win32PlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult Win32PlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice Win32PlatformWindow::ShowMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }

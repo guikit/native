@@ -185,9 +185,72 @@ int main() {
                         CHECK(nativeWin->GetLogicalHeight() == 300);
                         CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
                         CHECK(nativeWin->GetFramebufferHeight() == fbHBefore);
+#if defined(GUIKIT_NATIVE_HAS_WIN32)
+                        CHECK(nativeWin->HasOuterResizeFrame());
+                        if (cycle == 0) {
+                            struct WinSearch {
+                                HWND found{nullptr};
+                            } search{};
+                            ::EnumThreadWindows(
+                                ::GetCurrentThreadId(),
+                                [](HWND hwnd, LPARAM lp) -> BOOL {
+                                    wchar_t cls[64]{};
+                                    if (::GetClassNameW(hwnd, cls, 64) > 0 &&
+                                        ::lstrcmpW(cls, L"GuiKitNativeWin32WindowClass") == 0) {
+                                        reinterpret_cast<WinSearch*>(lp)->found = hwnd;
+                                        return FALSE;
+                                    }
+                                    return TRUE;
+                                },
+                                reinterpret_cast<LPARAM>(&search)
+                            );
+                            CHECK(search.found != nullptr);
+                            if (search.found != nullptr) {
+                                using PfnDwmGetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+                                HMODULE dwmMod = ::GetModuleHandleW(L"dwmapi.dll");
+                                if (!dwmMod) {
+                                    dwmMod = ::LoadLibraryW(L"dwmapi.dll");
+                                }
+                                auto dwmGetAttr = dwmMod
+                                    ? reinterpret_cast<PfnDwmGetWindowAttribute>(
+                                          reinterpret_cast<void*>(::GetProcAddress(dwmMod, "DwmGetWindowAttribute"))
+                                      )
+                                    : nullptr;
+                                if (dwmGetAttr != nullptr) {
+                                    RECT efb{};
+                                    UINT borderThick = 0u;
+                                    const HRESULT hrEfb = dwmGetAttr(search.found, 9u, &efb, sizeof(efb));
+                                    const HRESULT hrBt = dwmGetAttr(search.found, 37u, &borderThick, sizeof(borderThick));
+                                    if (SUCCEEDED(hrEfb) && SUCCEEDED(hrBt)) {
+                                        RECT cr{};
+                                        POINT pt{0, 0};
+                                        CHECK(::GetClientRect(search.found, &cr) != FALSE);
+                                        CHECK(::ClientToScreen(search.found, &pt) != FALSE);
+                                        const LONG clientL = pt.x;
+                                        const LONG clientR = pt.x + cr.right;
+                                        const LONG clientB = pt.y + cr.bottom;
+                                        const LONG bt = keel::as<LONG>(borderThick);
+                                        CHECK(clientL >= efb.left + bt);
+                                        CHECK(clientR <= efb.right - bt);
+                                        CHECK(clientB <= efb.bottom - bt);
+                                        CHECK(keel::abs(
+                                            nativeWin->GetTopFrameOverlapDp() * nativeWin->GetDpiScale() -
+                                            keel::as<keel::f32>(borderThick)
+                                        ) < 0.05f);
+                                    }
+                                }
+                            }
+                            // Win11 DWMWA_COLOR_NONE border suppression zeros GetTopFrameOverlapDp()
+                            nativeWin->SetWindowBorderColor(Color::Transparent());
+                            CHECK(nativeWin->GetTopFrameOverlapDp() == 0.0f);
+                            nativeWin->SetWindowBorderColor(keel::kNullOpt);
+                        }
+#endif
 
                         CHECK(nativeWin->SetCustomTitleBar(false));
                         CHECK(!nativeWin->IsCustomTitleBar());
+                        CHECK(!nativeWin->HasOuterResizeFrame());
+                        CHECK(nativeWin->GetTopFrameOverlapDp() == 0.0f);
                         CHECK(nativeWin->GetLogicalWidth() == 400);
                         CHECK(nativeWin->GetLogicalHeight() == 300);
                         CHECK(nativeWin->GetFramebufferWidth() == fbWBefore);
@@ -514,6 +577,96 @@ void main() {
                 ui.EndFrame(glCanvas);
                 nativeWin->SwapBuffers();
                 CHECK(glCanvas.SupportsBackdropBlur());
+            }
+
+            // Verify Classic98 vertical scrollbar bevels & SDF anti-aliased arrow symmetry via glReadPixels at 1.5x DPI
+            {
+#if defined(_WIN32)
+                using PfnGlReadPixels = void(__stdcall*)(keel::i32, keel::i32, keel::i32, keel::i32, keel::u32, keel::u32, void*);
+#else
+                using PfnGlReadPixels = void(*)(keel::i32, keel::i32, keel::i32, keel::i32, keel::u32, keel::u32, void*);
+#endif
+                auto glReadPixelsFn = reinterpret_cast<PfnGlReadPixels>(
+                    nativeWin->GetGlProcAddressFn()("glReadPixels")
+                );
+                CHECK(glReadPixelsFn != nullptr);
+                if (glReadPixelsFn != nullptr) {
+                    const keel::i32 fbW = nativeWin->GetFramebufferWidth();
+                    const keel::i32 fbH = nativeWin->GetFramebufferHeight();
+                    const keel::f32 testScale = 1.5f;
+                    const keel::f32 vpW = keel::as<keel::f32>(fbW) / testScale;
+                    const keel::f32 vpH = keel::as<keel::f32>(fbH) / testScale;
+                    const UiTheme win98 = UiTheme::Classic98();
+                    const ScrollbarMetrics& sm = win98.GetScrollbar(UiSize::Md);
+                    const ScrollbarGeometry vg = Scrollbar::ComputeVertical(
+                        Rect(0.0f, 0.0f, vpW, vpH), vpH * 4.0f, 0.0f, sm, win98.scrollbarStyle
+                    );
+                    CHECK(vg.visible && vg.hasButtons);
+
+                    glCanvas.Begin(keel::as<keel::u32>(fbW), keel::as<keel::u32>(fbH), testScale);
+                    glCanvas.Clear(Color(30, 30, 30, 255));
+                    Scrollbar::DrawAxis(
+                        glCanvas, vg, false, false, false,
+                        ScrollbarPart::None, ScrollbarPart::None, sm, win98
+                    );
+                    glCanvas.DrawTriangle(
+                        Vec2(20.0f, 20.0f), Vec2(40.0f, 20.0f), Vec2(30.0f, 40.0f),
+                        Color(255, 255, 255, 255)
+                    );
+                    glCanvas.End();
+
+                    keel::Array<keel::u8> pixels(keel::as<keel::usize>(fbW) * keel::as<keel::usize>(fbH) * 4u, 0u);
+                    glReadPixelsFn(0, 0, fbW, fbH, 0x1908u /*GL_RGBA*/, 0x1401u /*GL_UNSIGNED_BYTE*/, pixels.data());
+
+                    auto sampleRgb = [&](keel::i32 px, keel::i32 pyTop) -> Color {
+                        const keel::i32 gy = fbH - 1 - pyTop;
+                        const keel::usize idx = (keel::as<keel::usize>(gy) * keel::as<keel::usize>(fbW) + keel::as<keel::usize>(px)) * 4u;
+                        return Color(pixels[idx + 0u], pixels[idx + 1u], pixels[idx + 2u], pixels[idx + 3u]);
+                    };
+                    auto colNear = [](Color a, Color b, keel::i32 tol) noexcept -> bool {
+                        return keel::abs(keel::as<keel::i32>(a.r) - keel::as<keel::i32>(b.r)) <= tol &&
+                               keel::abs(keel::as<keel::i32>(a.g) - keel::as<keel::i32>(b.g)) <= tol &&
+                               keel::abs(keel::as<keel::i32>(a.b) - keel::as<keel::i32>(b.b)) <= tol;
+                    };
+
+                    const PixelGrid pg = PixelGrid::FromTransform(Transform2D{testScale, Vec2{0.0f, 0.0f}});
+                    const Color surfCol = win98.palette.surface;
+                    const Color shInner = win98.bevel.shadowInner;
+                    const Color shOuter = win98.bevel.shadowOuter;
+
+                    // 1. Rightmost two pixel columns of [▲], thumb, and [▼] retain intact shadowInner/shadowOuter bevels
+                    const Rect bevelChecks[3] = {vg.startButtonRect, vg.thumbRect, vg.endButtonRect};
+                    for (const Rect& br : bevelChecks) {
+                        const PixelGrid::SnappedPxRect sp = pg.SnapRectPx(br);
+                        CHECK(sp.x1 == fbW);
+                        const keel::i32 midY = (sp.y0 + sp.y1) / 2;
+                        CHECK(colNear(sampleRgb(sp.x1 - 2, midY), shInner, 3));
+                        CHECK(colNear(sampleRgb(sp.x1 - 1, midY), shOuter, 3));
+                    }
+
+                    // 2. Mirror symmetry & intermediate anti-aliased edge pixels on both ▲ and ▼ buttons
+                    const Rect btnChecks[2] = {vg.startButtonRect, vg.endButtonRect};
+                    for (const Rect& br : btnChecks) {
+                        const PixelGrid::SnappedPxRect sp = pg.SnapRectPx(br);
+                        bool sawIntermediate = false;
+                        const keel::i32 innerX0 = sp.x0 + 2;
+                        const keel::i32 innerX1 = sp.x1 - 2;
+                        const keel::i32 innerY0 = sp.y0 + 2;
+                        const keel::i32 innerY1 = sp.y1 - 2;
+                        for (keel::i32 py = innerY0; py < innerY1; ++py) {
+                            for (keel::i32 off = 0; innerX0 + off < innerX1 - 1 - off; ++off) {
+                                const Color leftC = sampleRgb(innerX0 + off, py);
+                                const Color rightC = sampleRgb(innerX1 - 1 - off, py);
+                                CHECK(keel::abs(keel::as<keel::i32>(leftC.r) - keel::as<keel::i32>(rightC.r)) <= 2);
+                                if (leftC.r > 20u && leftC.r < surfCol.r - 20u) {
+                                    sawIntermediate = true;
+                                }
+                            }
+                        }
+                        CHECK(sawIntermediate);
+                    }
+                    nativeWin->SwapBuffers();
+                }
             }
             glCanvas.TrimCaches();
             nativeWin->Destroy();

@@ -49,6 +49,7 @@ static constexpr keel::f32 kModeGlyphLcdRgb = 4.0f;
 static constexpr keel::f32 kModeGlyphLcdBgr = 5.0f;
 static constexpr keel::f32 kModeArc         = 6.0f;
 static constexpr keel::f32 kModeShadow      = 7.0f;
+static constexpr keel::f32 kModeTriangle    = 8.0f;
 
 static constexpr keel::u32 kAtlasSize    = 2048u;
 static constexpr keel::u32 kLcdAtlasSize = 1024u;
@@ -287,6 +288,28 @@ float sdSegment(vec2 p, vec2 a, vec2 b) {
     return length(pa - ba * h);
 }
 
+float sdTriangle(vec2 p, vec2 p0, vec2 p1, vec2 p2) {
+    vec2 e0 = p1 - p0;
+    vec2 e1 = p2 - p1;
+    vec2 e2 = p0 - p2;
+    vec2 v0 = p - p0;
+    vec2 v1 = p - p1;
+    vec2 v2 = p - p2;
+    vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / max(dot(e0, e0), 1e-6), 0.0, 1.0);
+    vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / max(dot(e1, e1), 1e-6), 0.0, 1.0);
+    vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / max(dot(e2, e2), 1e-6), 0.0, 1.0);
+    float cross2 = e0.x * e2.y - e0.y * e2.x;
+    if (abs(cross2) < 1e-5) {
+        return min(min(length(pq0), length(pq1)), length(pq2));
+    }
+    float s = sign(cross2);
+    vec2 d = min(min(
+        vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+        vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+        vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
 vec4 erfApprox(vec4 x) {
     vec4 s = sign(x);
     vec4 a = abs(x);
@@ -363,6 +386,16 @@ void main() {
         col.a *= mask * clipCov;
         if (col.a <= 0.001) discard;
         emitQuadOut(col.rgb, col.a);
+        return;
+    }
+
+    if (mode > 7.5) {
+        // Mode 8: Analytical SDF anti-aliased filled triangle (v_Uv.xy = p0, v_Uv.zw = p1, v_Stroke.xy = p2)
+        float d = sdTriangle(v_ScreenPx, v_Uv.xy, v_Uv.zw, v_Stroke.xy);
+        float cov = 1.0 - smoothstep(-0.5, 0.5, d);
+        float alpha = v_Fill.a * cov * clipCov;
+        if (alpha <= 0.001) discard;
+        emitQuadOut(v_Fill.rgb, alpha);
         return;
     }
 
@@ -3062,6 +3095,22 @@ struct GlEs3Canvas::Impl {
         });
     }
 
+    void PushAaTrianglePx(Vec2 a, Vec2 b, Vec2 c, Color fill) {
+        if (!initialized || fill.a == 0u) return;
+        const keel::f32 minX = keel::min(a.x, keel::min(b.x, c.x));
+        const keel::f32 minY = keel::min(a.y, keel::min(b.y, c.y));
+        const keel::f32 maxX = keel::max(a.x, keel::max(b.x, c.x));
+        const keel::f32 maxY = keel::max(a.y, keel::max(b.y, c.y));
+        if ((maxX - minX) < 1e-3f && (maxY - minY) < 1e-3f) return;
+        PushQuad(QuadInstance{
+            minX, minY, keel::max(1.0f, maxX - minX), keel::max(1.0f, maxY - minY),
+            a.x, a.y, b.x, b.y,
+            fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, fill.a / 255.0f,
+            c.x, c.y, 0.0f, 0.0f,
+            0.0f, 0.0f, kModeTriangle, 0.0f
+        }, 0u);
+    }
+
     void PushTri(Vec2 a, Vec2 b, Vec2 c, Color col) {
         if (!initialized || col.a == 0u) return;
         const keel::f32 minX = keel::min(a.x, keel::min(b.x, c.x));
@@ -4121,7 +4170,7 @@ void GlEs3Canvas::DrawTriangle(
 ) {
     if (!m_impl->initialized) return;
     if (fill.a > 0u) {
-        m_impl->PushTri(m_impl->PxPt(p1), m_impl->PxPt(p2), m_impl->PxPt(p3), fill);
+        m_impl->PushAaTrianglePx(m_impl->PxPt(p1), m_impl->PxPt(p2), m_impl->PxPt(p3), fill);
     }
     if (stroke.a > 0u && strokeWidth > 0.0f) {
         DrawLine(p1, p2, stroke, strokeWidth);
@@ -4229,7 +4278,10 @@ void GlEs3Canvas::DrawPath(const VectorPath& path, const PathPaint& paint) {
             const bool useStencil = m_impl->HasStencilOps() &&
                 (paint.fillRule == FillRule::EvenOdd || fillPolys.size() > 1u);
 
-            if (useStencil) {
+            if (fillPolys.size() == 1u && fillPolys[0].size() == 3u) {
+                const auto& tri = fillPolys[0];
+                m_impl->PushAaTrianglePx(tri[0], tri[1], tri[2], paint.fillColor);
+            } else if (useStencil) {
                 // GPU Stencil-then-Cover: handles EvenOdd holes, nested rings, self-intersections, and MSAA
                 m_impl->FlushAll();
                 auto& gl = m_impl->gl;
