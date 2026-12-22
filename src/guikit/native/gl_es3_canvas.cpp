@@ -1,6 +1,7 @@
 #include "guikit/native/gl_es3_canvas.hpp"
 
 #include "gl_es3_loader.hpp"
+#include "image_mipmap.hpp"
 #include "guikit/backend/text_compositor.hpp"
 #include "guikit/backend/vector_backend.hpp"
 #include "guikit/core/assets.hpp"
@@ -50,6 +51,10 @@ static constexpr keel::f32 kModeGlyphLcdBgr = 5.0f;
 static constexpr keel::f32 kModeArc         = 6.0f;
 static constexpr keel::f32 kModeShadow      = 7.0f;
 static constexpr keel::f32 kModeTriangle    = 8.0f;
+
+static constexpr keel::f32 kTexModeStraight = 0.0f;
+static constexpr keel::f32 kTexModeMask     = 1.0f;
+static constexpr keel::f32 kTexModePremul   = 2.0f;
 
 static constexpr keel::u32 kAtlasSize    = 2048u;
 static constexpr keel::u32 kLcdAtlasSize = 1024u;
@@ -373,16 +378,22 @@ void main() {
     }
 
     if (mode < 2.5) {
-        // Mode 2: RGBA texture / DrawPixels / alpha-mask (v_Params.w > 0.5) with optional rounded-rect SDF clip
+        // Mode 2: RGBA texture / DrawPixels / alpha-mask (v_Params.w > 0.5) / premultiplied DrawImage (v_Params.w > 1.5)
         vec4 texel = texture(u_Tex, v_Uv.xy);
         float mask = 1.0;
         if (radius > 0.0) {
             float d = sdRoundedBox(v_LocalPx, v_HalfSize, radius);
             mask = 1.0 - smoothstep(-0.65, 0.65, d);
         }
-        vec4 col = (v_Params.w > 0.5)
-            ? vec4(v_Fill.rgb, texel.a * v_Fill.a)
-            : (texel * v_Fill);
+        vec4 col;
+        if (v_Params.w > 1.5) {
+            vec3 rgb = (texel.a > 0.0001) ? min(texel.rgb / texel.a, vec3(1.0)) : vec3(0.0);
+            col = vec4(rgb, texel.a) * v_Fill;
+        } else if (v_Params.w > 0.5) {
+            col = vec4(v_Fill.rgb, texel.a * v_Fill.a);
+        } else {
+            col = texel * v_Fill;
+        }
         col.a *= mask * clipCov;
         if (col.a <= 0.001) discard;
         emitQuadOut(col.rgb, col.a);
@@ -2436,22 +2447,30 @@ struct GlEs3Canvas::Impl {
         if (initialized) {
             GLuint tex = 0u;
             gl.GenTextures(1, &tex);
+            gl.ActiveTexture(kGlTexture0);
             gl.BindTexture(kGlTexture2D, tex);
-            gl.TexParameteri(kGlTexture2D, kGlTextureMinFilter, keel::as<GLint>(kGlLinear));
+            gl.TexParameteri(kGlTexture2D, kGlTextureMinFilter, keel::as<GLint>(kGlLinearMipmapLinear));
             gl.TexParameteri(kGlTexture2D, kGlTextureMagFilter, keel::as<GLint>(kGlLinear));
             gl.TexParameteri(kGlTexture2D, kGlTextureWrapS, keel::as<GLint>(kGlClampToEdge));
             gl.TexParameteri(kGlTexture2D, kGlTextureWrapT, keel::as<GLint>(kGlClampToEdge));
             gl.PixelStorei(kGlUnpackAlignment, 4);
-            gl.TexImage2D(
-                kGlTexture2D,
-                0,
-                keel::as<GLint>(kGlRgba8),
-                keel::as<GLsizei>(w),
-                keel::as<GLsizei>(h),
-                0,
-                kGlRgba,
-                kGlUnsignedByte,
-                decoded->pixels.data()
+            mipmap_detail::GeneratePremultipliedMipChain(
+                decoded->pixels.as_ref(),
+                w,
+                h,
+                [&](keel::u32 level, keel::u32 lw, keel::u32 lh, keel::ArrayRef<keel::u32> levelPixels) {
+                    gl.TexImage2D(
+                        kGlTexture2D,
+                        keel::as<GLint>(level),
+                        keel::as<GLint>(kGlRgba8),
+                        keel::as<GLsizei>(lw),
+                        keel::as<GLsizei>(lh),
+                        0,
+                        kGlRgba,
+                        kGlUnsignedByte,
+                        levelPixels.data()
+                    );
+                }
             );
             gl.BindTexture(kGlTexture2D, 0);
             entry.texId = tex;
@@ -4452,7 +4471,7 @@ bool GlEs3Canvas::DrawImage(
         0.0f, 0.0f, 1.0f, 1.0f,
         1.0f, 1.0f, 1.0f, opacity / 255.0f,
         0.0f, 0.0f, 0.0f, 0.0f,
-        keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, 0.0f
+        keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, kTexModePremul
     }, img->texId);
     return true;
 }
@@ -4481,7 +4500,7 @@ bool GlEs3Canvas::DrawImageMask(
         0.0f, 0.0f, 1.0f, 1.0f,
         tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f, tint.a / 255.0f,
         0.0f, 0.0f, 0.0f, 0.0f,
-        keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, 1.0f
+        keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, kTexModeMask
     }, img->texId);
     return true;
 }
@@ -4552,7 +4571,7 @@ bool GlEs3Canvas::DrawPixels(
         0.0f, 0.0f, 1.0f, 1.0f,
         1.0f, 1.0f, 1.0f, opacity / 255.0f,
         0.0f, 0.0f, 0.0f, 0.0f,
-        keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, 0.0f
+        keel::max(0.0f, cornerRadius * eff), 0.0f, kModeTexture, kTexModeStraight
     }, m_impl->transientPixelsTex);
     m_impl->FlushQuads();
     return true;
@@ -4574,7 +4593,7 @@ void GlEs3Canvas::DrawTexture(
         0.0f, 0.0f, 1.0f, 1.0f,
         tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f, tint.a / 255.0f,
         0.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, kModeTexture, 0.0f
+        0.0f, 0.0f, kModeTexture, kTexModeStraight
     }, keel::as<GLuint>(textureId));
 }
 

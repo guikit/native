@@ -91,6 +91,7 @@ static constexpr GLenum kGlTextureWrapS = 0x2802u;
 static constexpr GLenum kGlTextureWrapT = 0x2803u;
 static constexpr GLenum kGlNearest = 0x2600u;
 static constexpr GLenum kGlLinear = 0x2601u;
+static constexpr GLenum kGlLinearMipmapLinear = 0x2703u;
 static constexpr GLenum kGlClampToEdge = 0x812Fu;
 
 static constexpr GLenum kGlRed = 0x1903u;
