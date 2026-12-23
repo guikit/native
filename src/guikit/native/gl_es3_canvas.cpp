@@ -5,6 +5,7 @@
 #include "guikit/backend/text_compositor.hpp"
 #include "guikit/backend/vector_backend.hpp"
 #include "guikit/core/assets.hpp"
+#include "guikit/graphics/draw_list.hpp"
 #include "guikit/graphics/image_cache.hpp"
 #include "guikit/text/text_util.hpp"
 #include "guikit/style/metrics.hpp"
@@ -41,6 +42,21 @@ struct TriVertex {
     keel::f32 x, y;
     keel::f32 r, g, b, a;
 };
+
+struct Tri3DGpu {
+    keel::f32 x, y, depth;
+    keel::u8 r, g, b, a;
+};
+
+struct Line3DGpu {
+    keel::f32 x0, y0, z0, x1;
+    keel::f32 y1, z1, widthPx;
+    keel::u32 rgba; // Packed R | (G << 8) | (B << 16) | (A << 24)
+};
+
+[[nodiscard]] static inline keel::u32 PackColorRgba32(Color c) noexcept {
+    return keel::u32(c.r) | (keel::u32(c.g) << 8u) | (keel::u32(c.b) << 16u) | (keel::u32(c.a) << 24u);
+}
 
 static constexpr keel::f32 kModeRoundRect   = 0.0f;
 static constexpr keel::f32 kModeLine        = 1.0f;
@@ -578,6 +594,104 @@ void main() {
     }
     float alpha = v_Color.a * clipCov;
     if (alpha <= 0.001) discard;
+    FragColor = vec4(v_Color.rgb, alpha);
+}
+)GLSL";
+
+static constexpr const char* kTri3dVertBody = R"GLSL(
+layout(location = 0) in vec3 a_PosDepth;
+layout(location = 1) in vec4 a_Color;
+
+uniform vec2 u_Viewport3D;
+
+out vec4 v_Color;
+
+void main() {
+    vec2 ndc = (a_PosDepth.xy / max(u_Viewport3D, vec2(1.0))) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    gl_Position = vec4(ndc, -clamp(a_PosDepth.z, -0.999, 0.999), 1.0);
+    v_Color = a_Color;
+}
+)GLSL";
+
+static constexpr const char* kTri3dFragBody = R"GLSL(
+in vec4 v_Color;
+out vec4 FragColor;
+
+void main() {
+    if (v_Color.a <= 0.002) discard;
+    FragColor = v_Color;
+}
+)GLSL";
+
+static constexpr const char* kLine3dVertBody = R"GLSL(
+layout(location = 0) in vec4 a_A; // x0, y0, z0, x1
+layout(location = 1) in vec3 a_B; // y1, z1, widthPx
+layout(location = 2) in vec4 a_Color;
+
+uniform vec2 u_Viewport3D;
+
+out vec2 v_PosPx;
+out vec2 v_P0;
+out vec2 v_P1;
+out float v_HalfW;
+out vec4 v_Color;
+
+void main() {
+    vec2 p0 = a_A.xy;
+    vec2 p1 = vec2(a_A.w, a_B.x);
+    float z0 = a_A.z;
+    float z1 = a_B.y;
+    float halfW = max(a_B.z * 0.5, 0.35);
+    float pad = halfW + 1.25;
+
+    vec2 seg = p1 - p0;
+    float len = length(seg);
+    vec2 dir = (len > 1e-4) ? (seg / len) : vec2(1.0, 0.0);
+    vec2 nrm = vec2(-dir.y, dir.x);
+
+    float along = (gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4) ? 1.0 : 0.0;
+    float side  = (gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5) ? 1.0 : -1.0;
+
+    float extAlong = mix(-pad, len + pad, along);
+    vec2 posPx = p0 + dir * extAlong + nrm * (side * pad);
+    float t = (len > 1e-4) ? clamp(extAlong / len, 0.0, 1.0) : 0.0;
+    float depth = mix(z0, z1, t);
+
+    vec2 ndc = (posPx / max(u_Viewport3D, vec2(1.0))) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    gl_Position = vec4(ndc, -clamp(depth, -0.999, 0.999), 1.0);
+
+    v_PosPx = posPx;
+    v_P0 = p0;
+    v_P1 = p1;
+    v_HalfW = halfW;
+    v_Color = a_Color;
+}
+)GLSL";
+
+static constexpr const char* kLine3dFragBody = R"GLSL(
+in vec2 v_PosPx;
+in vec2 v_P0;
+in vec2 v_P1;
+in float v_HalfW;
+in vec4 v_Color;
+
+out vec4 FragColor;
+
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a;
+    vec2 ba = b - a;
+    float denom = max(dot(ba, ba), 1e-6);
+    float h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+void main() {
+    float d = sdSeg(v_PosPx, v_P0, v_P1) - max(v_HalfW, 0.5);
+    float cov = 1.0 - smoothstep(-0.65, 0.65, d);
+    float alpha = v_Color.a * cov;
+    if (alpha <= 0.004) discard;
     FragColor = vec4(v_Color.rgb, alpha);
 }
 )GLSL";
@@ -1434,7 +1548,57 @@ struct GlEs3Canvas::Impl {
     keel::u32 glassShrinkStreak{0};
     keel::u32 glassUnusedStreak{0};
     keel::u32 glassFboAllocCount{0};
+    GLuint activeTargetFbo{0};
     GLuint emptyVao{0};
+
+    // Lazy hardware depth-buffered 3D scene pass (4x MSAA + 24-bit depth when supported)
+    bool init3dFailed{false};
+    bool used3dThisFrame{false};
+    keel::u64 last3dUsedFrame{0};
+    GLuint tri3dProg{0};
+    GLint tri3dLocViewport{-1};
+    GLuint tri3dVao{0};
+    GLuint tri3dVbo{0};
+    GLuint tri3dEbo{0};
+    keel::usize tri3dVboCap{0};
+    keel::usize tri3dEboCap{0};
+    GLuint line3dProg{0};
+    GLint line3dLocViewport{-1};
+    GLuint line3dVao{0};
+    GLuint line3dVbo{0};
+    keel::usize line3dVboCap{0};
+    GLuint resolveFbo3d{0};
+    GLuint colorTex3d{0};
+    GLuint depthRbo3d{0};
+    GLuint msaaFbo3d{0};
+    GLuint msaaColorRbo3d{0};
+    GLuint msaaDepthRbo3d{0};
+    keel::i32 msaaSamples3d{0};
+    keel::u32 fbo3dCapW{0};
+    keel::u32 fbo3dCapH{0};
+    keel::Array<Tri3DGpu> gpu3dVertScratch;
+    keel::Array<Line3DGpu> gpu3dLineScratch;
+
+    // Retained offscreen GPU layer cache (LRU-bounded)
+    struct CachedGpuLayer {
+        GLuint fbo{0};
+        GLuint tex{0};
+        keel::u32 capW{0};
+        keel::u32 capH{0};
+        keel::u32 activeW{0};
+        keel::u32 activeH{0};
+        keel::u64 stateHash{0};
+        keel::u64 lastUsedFrame{0};
+        bool valid{false};
+    };
+    static constexpr keel::usize kMaxCachedLayers = 24u;
+    static constexpr keel::u64 kMaxCachedLayerBytes = 128u * 1024u * 1024u;
+    static constexpr keel::u64 kCachedLayerIdleFrames = 120u;
+    keel::HashMap<keel::u64, CachedGpuLayer> layerCache;
+
+    [[nodiscard]] GLuint CurrentDrawFbo() const noexcept {
+        return renderingToSceneFbo ? sceneFbo : activeTargetFbo;
+    }
     GLuint sceneFbo{0};
     GLuint sceneTex{0};
     GLuint sceneStencilRbo{0};
@@ -2110,7 +2274,7 @@ struct GlEs3Canvas::Impl {
         }
         if (blitExistingFromDefault) {
             gl.Disable(kGlScissorTest);
-            gl.BindFramebuffer(kGlReadFramebuffer, 0u);
+            gl.BindFramebuffer(kGlReadFramebuffer, activeTargetFbo);
             gl.BindFramebuffer(kGlDrawFramebuffer, sceneFbo);
             gl.BlitFramebuffer(
                 0, 0, keel::as<GLint>(fbWidth), keel::as<GLint>(fbHeight),
@@ -2293,7 +2457,7 @@ struct GlEs3Canvas::Impl {
         gl.Disable(kGlScissorTest);
         gl.Disable(kGlBlend);
         gl.Disable(kGlStencilTest);
-        gl.BindFramebuffer(kGlFramebuffer, 0u);
+        gl.BindFramebuffer(kGlFramebuffer, activeTargetFbo);
         gl.Viewport(0, 0, keel::as<GLsizei>(fbWidth), keel::as<GLsizei>(fbHeight));
         gl.UseProgram(blitProg);
         gl.BindVertexArray(emptyVao);
@@ -2357,10 +2521,229 @@ struct GlEs3Canvas::Impl {
         cpuImageCache.Clear();
     }
 
+    void Release3dFbos() noexcept {
+        if (gl.DeleteFramebuffers) {
+            if (msaaFbo3d != 0u) gl.DeleteFramebuffers(1, &msaaFbo3d);
+            if (resolveFbo3d != 0u) gl.DeleteFramebuffers(1, &resolveFbo3d);
+        }
+        if (gl.DeleteRenderbuffers) {
+            if (msaaColorRbo3d != 0u) gl.DeleteRenderbuffers(1, &msaaColorRbo3d);
+            if (msaaDepthRbo3d != 0u) gl.DeleteRenderbuffers(1, &msaaDepthRbo3d);
+            if (depthRbo3d != 0u) gl.DeleteRenderbuffers(1, &depthRbo3d);
+        }
+        if (gl.DeleteTextures && colorTex3d != 0u) {
+            gl.DeleteTextures(1, &colorTex3d);
+        }
+        msaaFbo3d = resolveFbo3d = msaaColorRbo3d = msaaDepthRbo3d = depthRbo3d = colorTex3d = 0u;
+        fbo3dCapW = fbo3dCapH = 0u;
+        msaaSamples3d = 0;
+    }
+
+    void Release3dAll() noexcept {
+        Release3dFbos();
+        if (gl.DeleteBuffers) {
+            if (tri3dVbo != 0u) gl.DeleteBuffers(1, &tri3dVbo);
+            if (tri3dEbo != 0u) gl.DeleteBuffers(1, &tri3dEbo);
+            if (line3dVbo != 0u) gl.DeleteBuffers(1, &line3dVbo);
+        }
+        if (gl.DeleteVertexArrays) {
+            if (tri3dVao != 0u) gl.DeleteVertexArrays(1, &tri3dVao);
+            if (line3dVao != 0u) gl.DeleteVertexArrays(1, &line3dVao);
+        }
+        if (gl.DeleteProgram) {
+            if (tri3dProg != 0u) gl.DeleteProgram(tri3dProg);
+            if (line3dProg != 0u) gl.DeleteProgram(line3dProg);
+        }
+        tri3dVbo = tri3dEbo = line3dVbo = tri3dVao = line3dVao = tri3dProg = line3dProg = 0u;
+        tri3dVboCap = tri3dEboCap = line3dVboCap = 0u;
+        gpu3dVertScratch = {};
+        gpu3dLineScratch = {};
+    }
+
+    [[nodiscard]] bool Ensure3dResources() noexcept {
+        if (!initialized || !fboSupported || !gl.HasDepthOps() || init3dFailed) {
+            return false;
+        }
+        if (tri3dProg == 0u) {
+            tri3dProg = LinkProgram(gl, isDesktopGl, kTri3dVertBody, kTri3dFragBody);
+            line3dProg = LinkProgram(gl, isDesktopGl, kLine3dVertBody, kLine3dFragBody);
+            if (tri3dProg == 0u || line3dProg == 0u) {
+                Release3dAll();
+                init3dFailed = true;
+                return false;
+            }
+            tri3dLocViewport = gl.GetUniformLocation(tri3dProg, "u_Viewport3D");
+            line3dLocViewport = gl.GetUniformLocation(line3dProg, "u_Viewport3D");
+
+            gl.GenVertexArrays(1, &tri3dVao);
+            gl.GenBuffers(1, &tri3dVbo);
+            gl.GenBuffers(1, &tri3dEbo);
+            gl.BindVertexArray(tri3dVao);
+            gl.BindBuffer(kGlArrayBuffer, tri3dVbo);
+            gl.EnableVertexAttribArray(0u);
+            gl.VertexAttribPointer(0u, 3, kGlFloat, kGlFalse, keel::as<GLsizei>(sizeof(Tri3DGpu)), reinterpret_cast<const void*>(0u));
+            gl.EnableVertexAttribArray(1u);
+            gl.VertexAttribPointer(1u, 4, kGlUnsignedByte, kGlTrue, keel::as<GLsizei>(sizeof(Tri3DGpu)), reinterpret_cast<const void*>(3u * sizeof(keel::f32)));
+
+            gl.GenVertexArrays(1, &line3dVao);
+            gl.GenBuffers(1, &line3dVbo);
+            gl.BindVertexArray(line3dVao);
+            gl.BindBuffer(kGlArrayBuffer, line3dVbo);
+            const GLsizei lStride = keel::as<GLsizei>(sizeof(Line3DGpu));
+            gl.EnableVertexAttribArray(0u);
+            gl.VertexAttribPointer(0u, 4, kGlFloat, kGlFalse, lStride, reinterpret_cast<const void*>(0u));
+            gl.VertexAttribDivisor(0u, 1u);
+            gl.EnableVertexAttribArray(1u);
+            gl.VertexAttribPointer(1u, 3, kGlFloat, kGlFalse, lStride, reinterpret_cast<const void*>(4u * sizeof(keel::f32)));
+            gl.VertexAttribDivisor(1u, 1u);
+            gl.EnableVertexAttribArray(2u);
+            gl.VertexAttribPointer(2u, 4, kGlUnsignedByte, kGlTrue, lStride, reinterpret_cast<const void*>(7u * sizeof(keel::f32)));
+            gl.VertexAttribDivisor(2u, 1u);
+            gl.BindVertexArray(0u);
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool Ensure3dFbos(keel::u32 needW, keel::u32 needH) noexcept {
+        if (needW == 0u || needH == 0u) return false;
+        const keel::u32 alignW = ((needW + 63u) & ~63u);
+        const keel::u32 alignH = ((needH + 63u) & ~63u);
+        if (resolveFbo3d != 0u && alignW <= fbo3dCapW && alignH <= fbo3dCapH) {
+            return true;
+        }
+        const keel::u32 capW = keel::max(alignW, fbo3dCapW);
+        const keel::u32 capH = keel::max(alignH, fbo3dCapH);
+        Release3dFbos();
+
+        // Resolve color texture FBO
+        gl.GenTextures(1, &colorTex3d);
+        gl.ActiveTexture(kGlTexture0);
+        gl.BindTexture(kGlTexture2D, colorTex3d);
+        gl.TexParameteri(kGlTexture2D, kGlTextureMinFilter, keel::as<GLint>(kGlNearest));
+        gl.TexParameteri(kGlTexture2D, kGlTextureMagFilter, keel::as<GLint>(kGlNearest));
+        gl.TexParameteri(kGlTexture2D, kGlTextureWrapS, keel::as<GLint>(kGlClampToEdge));
+        gl.TexParameteri(kGlTexture2D, kGlTextureWrapT, keel::as<GLint>(kGlClampToEdge));
+        gl.TexImage2D(
+            kGlTexture2D, 0, keel::as<GLint>(kGlRgba8),
+            keel::as<GLsizei>(capW), keel::as<GLsizei>(capH),
+            0, kGlRgba, kGlUnsignedByte, nullptr
+        );
+        gl.GenFramebuffers(1, &resolveFbo3d);
+        gl.BindFramebuffer(kGlFramebuffer, resolveFbo3d);
+        gl.FramebufferTexture2D(kGlFramebuffer, kGlColorAttachment0, kGlTexture2D, colorTex3d, 0);
+        gl.BindTexture(kGlTexture2D, 0u);
+
+        // Try 4x MSAA renderbuffer FBO for razor-sharp 3D silhouette/intersection edges
+        bool msaaOk = false;
+        if (gl.RenderbufferStorageMultisample && gl.GetIntegerv) {
+            while (gl.GetError() != 0u) {}
+            GLint maxSamp = 0;
+            gl.GetIntegerv(kGlMaxSamples, &maxSamp);
+            const GLsizei wantSamp = (maxSamp >= 4) ? 4 : ((maxSamp >= 2) ? 2 : 0);
+            if (wantSamp >= 2) {
+                gl.GenFramebuffers(1, &msaaFbo3d);
+                gl.BindFramebuffer(kGlFramebuffer, msaaFbo3d);
+                gl.GenRenderbuffers(1, &msaaColorRbo3d);
+                gl.BindRenderbuffer(kGlRenderbuffer, msaaColorRbo3d);
+                gl.RenderbufferStorageMultisample(kGlRenderbuffer, wantSamp, kGlRgba8, keel::as<GLsizei>(capW), keel::as<GLsizei>(capH));
+                gl.FramebufferRenderbuffer(kGlFramebuffer, kGlColorAttachment0, kGlRenderbuffer, msaaColorRbo3d);
+
+                gl.GenRenderbuffers(1, &msaaDepthRbo3d);
+                gl.BindRenderbuffer(kGlRenderbuffer, msaaDepthRbo3d);
+                gl.RenderbufferStorageMultisample(kGlRenderbuffer, wantSamp, kGlDepth24Stencil8, keel::as<GLsizei>(capW), keel::as<GLsizei>(capH));
+                gl.FramebufferRenderbuffer(kGlFramebuffer, kGlDepthStencilAttachment, kGlRenderbuffer, msaaDepthRbo3d);
+                gl.BindRenderbuffer(kGlRenderbuffer, 0u);
+
+                if (gl.CheckFramebufferStatus(kGlFramebuffer) == kGlFramebufferComplete) {
+                    msaaSamples3d = keel::as<keel::i32>(wantSamp);
+                    msaaOk = true;
+                } else {
+                    gl.DeleteFramebuffers(1, &msaaFbo3d);
+                    gl.DeleteRenderbuffers(1, &msaaColorRbo3d);
+                    gl.DeleteRenderbuffers(1, &msaaDepthRbo3d);
+                    msaaFbo3d = msaaColorRbo3d = msaaDepthRbo3d = 0u;
+                }
+            }
+        }
+
+        if (!msaaOk) {
+            gl.BindFramebuffer(kGlFramebuffer, resolveFbo3d);
+            gl.GenRenderbuffers(1, &depthRbo3d);
+            gl.BindRenderbuffer(kGlRenderbuffer, depthRbo3d);
+            gl.RenderbufferStorage(kGlRenderbuffer, kGlDepth24Stencil8, keel::as<GLsizei>(capW), keel::as<GLsizei>(capH));
+            gl.FramebufferRenderbuffer(kGlFramebuffer, kGlDepthStencilAttachment, kGlRenderbuffer, depthRbo3d);
+            gl.BindRenderbuffer(kGlRenderbuffer, 0u);
+        }
+
+        gl.BindFramebuffer(kGlFramebuffer, resolveFbo3d);
+        const bool resolveOk = (gl.CheckFramebufferStatus(kGlFramebuffer) == kGlFramebufferComplete);
+        gl.BindFramebuffer(kGlFramebuffer, CurrentDrawFbo());
+        if (!resolveOk) {
+            Release3dFbos();
+            init3dFailed = true;
+            return false;
+        }
+        fbo3dCapW = capW;
+        fbo3dCapH = capH;
+        return true;
+    }
+
+    void FreeLayerGpu(CachedGpuLayer& l) noexcept {
+        if (gl.DeleteFramebuffers && l.fbo != 0u) {
+            gl.DeleteFramebuffers(1, &l.fbo);
+            l.fbo = 0u;
+        }
+        if (gl.DeleteTextures && l.tex != 0u) {
+            gl.DeleteTextures(1, &l.tex);
+            l.tex = 0u;
+        }
+        l.capW = l.capH = l.activeW = l.activeH = 0u;
+        l.valid = false;
+    }
+
+    void ReleaseLayerCache() noexcept {
+        for (auto [k, l] : layerCache) {
+            keel::unused(k);
+            FreeLayerGpu(l);
+        }
+        layerCache.clear();
+    }
+
+    void EvictLayersIfNeeded(keel::u64 incomingBytes) noexcept {
+        auto totalBytes = [&]() noexcept -> keel::u64 {
+            keel::u64 sum = 0u;
+            for (auto [k, l] : layerCache) {
+                keel::unused(k);
+                sum += keel::u64(l.capW) * keel::u64(l.capH) * 4u;
+            }
+            return sum;
+        };
+        while ((layerCache.size() >= kMaxCachedLayers || (totalBytes() + incomingBytes) > kMaxCachedLayerBytes) &&
+               !layerCache.empty()) {
+            keel::u64 oldestKey = 0u;
+            keel::u64 oldestFrame = keel::Limits<keel::u64>::kMax;
+            bool found = false;
+            for (auto [k, l] : layerCache) {
+                if (!found || l.lastUsedFrame < oldestFrame) {
+                    oldestKey = k;
+                    oldestFrame = l.lastUsedFrame;
+                    found = true;
+                }
+            }
+            if (!found) break;
+            if (auto* victim = layerCache.get(oldestKey)) {
+                FreeLayerGpu(*victim);
+            }
+            layerCache.remove(oldestKey);
+        }
+    }
+
     void Shutdown() noexcept {
         if (!initialized && rectProg == 0u && quadProg == 0u && triProg == 0u) {
             return;
         }
+        ReleaseLayerCache();
+        Release3dAll();
         ReleaseGpuPassCaches();
         ReleaseImageCache();
         ReleaseGlassAll();
@@ -3170,6 +3553,59 @@ struct GlEs3Canvas::Impl {
         });
     }
 
+    void PushTriVertices(keel::ArrayRef<ColoredVertex2D> verts) {
+        const keel::usize n = (verts.size() / 3u) * 3u;
+        if (!initialized || n == 0u) return;
+
+        keel::f32 minX = 1e30f, minY = 1e30f, maxX = -1e30f, maxY = -1e30f;
+        const keel::u32 firstIdx = keel::as<keel::u32>(frameTris.size());
+        frameTris.reserve(frameTris.size() + n);
+
+        keel::u32 pushed = 0u;
+        for (keel::usize i = 0u; i < n; i += 3u) {
+            const Color& c0 = verts[i].color;
+            const Color& c1 = verts[i + 1u].color;
+            const Color& c2 = verts[i + 2u].color;
+            if (c0.a == 0u && c1.a == 0u && c2.a == 0u) continue;
+            for (keel::usize k = 0u; k < 3u; ++k) {
+                const ColoredVertex2D& v = verts[i + k];
+                const Vec2 p = PxPt(v.pos);
+                minX = keel::min(minX, p.x);
+                minY = keel::min(minY, p.y);
+                maxX = keel::max(maxX, p.x);
+                maxY = keel::max(maxY, p.y);
+                frameTris.push_back(TriVertex{
+                    p.x, p.y,
+                    v.color.r / 255.0f, v.color.g / 255.0f, v.color.b / 255.0f, v.color.a / 255.0f
+                });
+            }
+            pushed += 3u;
+        }
+        if (pushed == 0u) return;
+        const Rect batchBounds(minX, minY, keel::max(1.0f, maxX - minX), keel::max(1.0f, maxY - minY));
+
+        if (!drawBatches.empty()) {
+            DrawBatch& last = drawBatches.back();
+            if (last.kind == BatchKind::Tris &&
+                last.scissor == curScissor && last.roundedClipIdx == curRoundedClipIdx) {
+                last.count += pushed;
+                last.boundsPx = UnionRect(last.boundsPx, batchBounds);
+                return;
+            }
+        }
+        drawBatches.push_back(DrawBatch{
+            .kind = BatchKind::Tris,
+            .first = firstIdx,
+            .count = pushed,
+            .tex = 0u,
+            .isLcd = false,
+            .lcdRgbKey = 0u,
+            .scissor = curScissor,
+            .roundedClipIdx = curRoundedClipIdx,
+            .boundsPx = batchBounds
+        });
+    }
+
 #if GUIKIT_HAS_TEXT_RASTERIZER
     void ResetAtlas() {
         FlushQuads();
@@ -3504,8 +3940,10 @@ void GlEs3Canvas::Begin(keel::u32 width, keel::u32 height, keel::f32 scale) {
     m_impl->curRoundedClipIdx = 0u;
     m_impl->activeGpuPassesThisFrame = 0u;
     m_impl->usedGlassThisFrame = false;
+    m_impl->used3dThisFrame = false;
     m_impl->gradReadyThisFlush = false;
     m_impl->renderingToSceneFbo = false;
+    m_impl->activeTargetFbo = 0u;
     m_impl->blurValid = false;
     m_impl->backdropDirtyAny = false;
     m_impl->dirtyBackdropPx = Rect{};
@@ -4198,6 +4636,343 @@ void GlEs3Canvas::DrawTriangle(
     }
 }
 
+void GlEs3Canvas::DrawTriangles(keel::ArrayRef<ColoredVertex2D> vertices) {
+    if (!m_impl || !m_impl->initialized || vertices.size() < 3u) return;
+    m_impl->PushTriVertices(vertices);
+}
+
+void GlEs3Canvas::DrawScene3D(const Scene3DPassDesc& scene) {
+    if (!m_impl || !m_impl->initialized) return;
+    if (scene.viewportRect.w <= 0.5f || scene.viewportRect.h <= 0.5f) return;
+    if (scene.opaqueVertices.empty() && scene.lines.empty() && scene.translucentTris.empty()) return;
+
+    if (!m_impl->Ensure3dResources()) {
+        ICanvas::DrawScene3D(scene);
+        return;
+    }
+
+    const Rect vpPx = m_impl->PxRect(scene.viewportRect);
+    if (m_impl->IsClippedOut(vpPx)) return;
+    const keel::f32 x0 = keel::floor(vpPx.x);
+    const keel::f32 y0 = keel::floor(vpPx.y);
+    const keel::u32 vpW = keel::as<keel::u32>(keel::max(1, keel::ceil_i32(vpPx.Right()) - keel::floor_i32(vpPx.x)));
+    const keel::u32 vpH = keel::as<keel::u32>(keel::max(1, keel::ceil_i32(vpPx.Bottom()) - keel::floor_i32(vpPx.y)));
+    if (vpW < 2u || vpH < 2u) return;
+
+    if (!m_impl->Ensure3dFbos(vpW, vpH)) {
+        ICanvas::DrawScene3D(scene);
+        return;
+    }
+
+    // Flush pending 2D batches (back walls, grids) before compositing the 3D scene pass
+    m_impl->FlushAll();
+
+    auto& gl = m_impl->gl;
+    const GLuint targetFbo = (m_impl->msaaFbo3d != 0u) ? m_impl->msaaFbo3d : m_impl->resolveFbo3d;
+    gl.BindFramebuffer(kGlFramebuffer, targetFbo);
+    gl.Viewport(0, 0, keel::as<GLsizei>(vpW), keel::as<GLsizei>(vpH));
+    gl.Disable(kGlScissorTest);
+    gl.Disable(kGlStencilTest);
+    gl.Disable(kGlCullFace);
+    gl.Enable(kGlDepthTest);
+    gl.DepthFunc(kGlLequal);
+    gl.DepthMask(kGlTrue);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    gl.ClearDepthBuffer1();
+    gl.Clear(kGlColorBufferBit | kGlDepthBufferBit);
+    gl.Enable(kGlBlend);
+    gl.BlendEquation(kGlFuncAdd);
+    gl.BlendFuncSeparate(kGlSrcAlpha, kGlOneMinusSrcAlpha, kGlOne, kGlOneMinusSrcAlpha);
+
+    const keel::f32 eff = m_impl->EffScale();
+    const keel::f32 vpWf = keel::as<keel::f32>(vpW);
+    const keel::f32 vpHf = keel::as<keel::f32>(vpH);
+
+    // Pass 1: Opaque triangles (depth test + depth write)
+    if (!scene.opaqueVertices.empty()) {
+        const keel::usize vc = scene.opaqueVertices.size();
+        m_impl->gpu3dVertScratch.resize(vc);
+        for (keel::usize i = 0u; i < vc; ++i) {
+            const Vertex3D& v = scene.opaqueVertices[i];
+            const Vec2 lp = m_impl->PxPt(v.pos);
+            m_impl->gpu3dVertScratch[i] = Tri3DGpu{
+                lp.x - x0, lp.y - y0, v.depth,
+                v.color.r, v.color.g, v.color.b, v.color.a
+            };
+        }
+
+        gl.UseProgram(m_impl->tri3dProg);
+        if (m_impl->tri3dLocViewport >= 0) {
+            gl.Uniform2f(m_impl->tri3dLocViewport, vpWf, vpHf);
+        }
+        gl.BindVertexArray(m_impl->tri3dVao);
+        m_impl->UploadOrphanedVbo(
+            m_impl->tri3dVbo, m_impl->tri3dVboCap, 65536u,
+            m_impl->gpu3dVertScratch.data(), vc * sizeof(Tri3DGpu)
+        );
+        if (!scene.opaqueIndices.empty() && gl.DrawElements) {
+            const keel::usize ic = scene.opaqueIndices.size();
+            const keel::usize iBytes = ic * sizeof(keel::u32);
+            gl.BindBuffer(kGlElementArrayBuffer, m_impl->tri3dEbo);
+            if (iBytes > m_impl->tri3dEboCap) {
+                m_impl->tri3dEboCap = keel::max(iBytes, keel::max<keel::usize>(65536u, m_impl->tri3dEboCap * 2u));
+            }
+            gl.BufferData(kGlElementArrayBuffer, keel::as<GLsizeiptr>(m_impl->tri3dEboCap), nullptr, kGlStreamDraw);
+            gl.BufferSubData(kGlElementArrayBuffer, 0, keel::as<GLsizeiptr>(iBytes), scene.opaqueIndices.data());
+            gl.DrawElements(kGlTriangles, keel::as<GLsizei>(ic), kGlUnsignedInt, nullptr);
+        } else {
+            gl.DrawArrays(kGlTriangles, 0, keel::as<GLsizei>((vc / 3u) * 3u));
+        }
+    }
+
+    // Pass 2: Depth-tested SDF anti-aliased 3D line segments (no depth write so crossings blend cleanly)
+    if (!scene.lines.empty()) {
+        const keel::usize lc = scene.lines.size();
+        m_impl->gpu3dLineScratch.resize(lc);
+        for (keel::usize i = 0u; i < lc; ++i) {
+            const Line3D& ln = scene.lines[i];
+            const Vec2 p0 = m_impl->PxPt(ln.p0);
+            const Vec2 p1 = m_impl->PxPt(ln.p1);
+            m_impl->gpu3dLineScratch[i] = Line3DGpu{
+                p0.x - x0, p0.y - y0, ln.depth0, p1.x - x0,
+                p1.y - y0, ln.depth1, keel::max(0.75f, ln.width * eff),
+                PackColorRgba32(ln.color)
+            };
+        }
+
+        gl.DepthMask(kGlFalse);
+        gl.UseProgram(m_impl->line3dProg);
+        if (m_impl->line3dLocViewport >= 0) {
+            gl.Uniform2f(m_impl->line3dLocViewport, vpWf, vpHf);
+        }
+        gl.BindVertexArray(m_impl->line3dVao);
+        m_impl->UploadOrphanedVbo(
+            m_impl->line3dVbo, m_impl->line3dVboCap, 32768u,
+            m_impl->gpu3dLineScratch.data(), lc * sizeof(Line3DGpu)
+        );
+        gl.DrawArraysInstanced(kGlTriangles, 0, 6, keel::as<GLsizei>(lc));
+    }
+
+    // Pass 3: Translucent pre-sorted triangles (depth test on, depth write off)
+    if (!scene.translucentTris.empty()) {
+        const keel::usize tc = (scene.translucentTris.size() / 3u) * 3u;
+        m_impl->gpu3dVertScratch.resize(tc);
+        for (keel::usize i = 0u; i < tc; ++i) {
+            const Vertex3D& v = scene.translucentTris[i];
+            const Vec2 lp = m_impl->PxPt(v.pos);
+            m_impl->gpu3dVertScratch[i] = Tri3DGpu{
+                lp.x - x0, lp.y - y0, v.depth,
+                v.color.r, v.color.g, v.color.b, v.color.a
+            };
+        }
+        gl.DepthMask(kGlFalse);
+        gl.UseProgram(m_impl->tri3dProg);
+        if (m_impl->tri3dLocViewport >= 0) {
+            gl.Uniform2f(m_impl->tri3dLocViewport, vpWf, vpHf);
+        }
+        gl.BindVertexArray(m_impl->tri3dVao);
+        m_impl->UploadOrphanedVbo(
+            m_impl->tri3dVbo, m_impl->tri3dVboCap, 65536u,
+            m_impl->gpu3dVertScratch.data(), tc * sizeof(Tri3DGpu)
+        );
+        gl.DrawArrays(kGlTriangles, 0, keel::as<GLsizei>(tc));
+    }
+
+    gl.DepthMask(kGlTrue);
+    gl.Disable(kGlDepthTest);
+    gl.BindVertexArray(0u);
+
+    if (m_impl->msaaFbo3d != 0u) {
+        gl.BindFramebuffer(kGlReadFramebuffer, m_impl->msaaFbo3d);
+        gl.BindFramebuffer(kGlDrawFramebuffer, m_impl->resolveFbo3d);
+        gl.BlitFramebuffer(
+            0, 0, keel::as<GLint>(vpW), keel::as<GLint>(vpH),
+            0, 0, keel::as<GLint>(vpW), keel::as<GLint>(vpH),
+            kGlColorBufferBit, kGlNearest
+        );
+    }
+
+    gl.BindFramebuffer(kGlFramebuffer, m_impl->CurrentDrawFbo());
+    gl.Viewport(0, 0, keel::as<GLsizei>(m_impl->fbWidth), keel::as<GLsizei>(m_impl->fbHeight));
+    m_impl->ApplyClip();
+    if (m_impl->isDesktopGl && m_impl->msaaSamples > 1 && !m_impl->renderingToSceneFbo && m_impl->activeTargetFbo == 0u) {
+        gl.Enable(kGlMultisample);
+    }
+
+    // Composite resolved 3D color texture onto current target FBO (premul un-multiply in shader)
+    const keel::f32 uMax = vpWf / keel::max(1.0f, keel::as<keel::f32>(m_impl->fbo3dCapW));
+    const keel::f32 vTop = vpHf / keel::max(1.0f, keel::as<keel::f32>(m_impl->fbo3dCapH));
+    m_impl->PushQuad(QuadInstance{
+        x0, y0, vpWf, vpHf,
+        0.0f, vTop, uMax, 0.0f,
+        1.0f, 1.0f, 1.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, kModeTexture, kTexModePremul
+    }, m_impl->colorTex3d);
+    m_impl->FlushQuads();
+    m_impl->used3dThisFrame = true;
+    m_impl->last3dUsedFrame = m_impl->frameCounter;
+}
+
+bool GlEs3Canvas::IsCachedLayerValid(
+    keel::u64 layerKey,
+    keel::u64 stateHash,
+    Vec2 logicalSize,
+    keel::f32 scale
+) const noexcept {
+    if (!m_impl || !m_impl->initialized || !m_impl->fboSupported) return false;
+    if (logicalSize.x <= 0.5f || logicalSize.y <= 0.5f) return false;
+    const auto* entry = m_impl->layerCache.get(layerKey);
+    if (!entry || !entry->valid || entry->tex == 0u || entry->stateHash != stateHash) return false;
+    const keel::f32 s = (scale > 0.0f) ? scale : 1.0f;
+    const keel::u32 pw = keel::as<keel::u32>(keel::max(1, keel::round_i32(logicalSize.x * s)));
+    const keel::u32 ph = keel::as<keel::u32>(keel::max(1, keel::round_i32(logicalSize.y * s)));
+    return entry->activeW == pw && entry->activeH == ph;
+}
+
+bool GlEs3Canvas::DrawCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Rect destRect) {
+    if (!m_impl || !m_impl->initialized || !m_impl->fboSupported) return false;
+    if (destRect.w <= 0.5f || destRect.h <= 0.5f) return false;
+    auto* entry = m_impl->layerCache.get(layerKey);
+    if (!entry || !entry->valid || entry->tex == 0u || entry->stateHash != stateHash) return false;
+    const keel::f32 eff = m_impl->EffScale();
+    const keel::u32 pw = keel::as<keel::u32>(keel::max(1, keel::round_i32(destRect.w * eff)));
+    const keel::u32 ph = keel::as<keel::u32>(keel::max(1, keel::round_i32(destRect.h * eff)));
+    if (entry->activeW != pw || entry->activeH != ph) return false;
+
+    entry->lastUsedFrame = m_impl->frameCounter;
+    const Rect pr = m_impl->PxRect(destRect);
+    const keel::f32 uMax = keel::as<keel::f32>(entry->activeW) / keel::max(1.0f, keel::as<keel::f32>(entry->capW));
+    const keel::f32 vTop = keel::as<keel::f32>(entry->activeH) / keel::max(1.0f, keel::as<keel::f32>(entry->capH));
+    m_impl->PushQuad(QuadInstance{
+        pr.x, pr.y, pr.w, pr.h,
+        0.0f, vTop, uMax, 0.0f,
+        1.0f, 1.0f, 1.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, kModeTexture, kTexModePremul
+    }, entry->tex);
+    return true;
+}
+
+bool GlEs3Canvas::BakeCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Vec2 logicalSize, const DrawList& localCommands) {
+    if (!m_impl || !m_impl->initialized || !m_impl->fboSupported) return false;
+    if (logicalSize.x <= 0.5f || logicalSize.y <= 0.5f) return false;
+
+    const keel::f32 eff = m_impl->EffScale();
+    const keel::u32 pw = keel::as<keel::u32>(keel::max(1, keel::round_i32(logicalSize.x * eff)));
+    const keel::u32 ph = keel::as<keel::u32>(keel::max(1, keel::round_i32(logicalSize.y * eff)));
+    if (pw > 4096u || ph > 4096u) return false;
+
+    // Flush outer pending batches before switching FBO target
+    m_impl->FlushAll();
+
+    auto* entry = m_impl->layerCache.get(layerKey);
+    if (!entry) {
+        const keel::u32 alignW = ((pw + 31u) & ~31u);
+        const keel::u32 alignH = ((ph + 31u) & ~31u);
+        m_impl->EvictLayersIfNeeded(keel::u64(alignW) * keel::u64(alignH) * 4u);
+        m_impl->layerCache.put(layerKey, Impl::CachedGpuLayer{});
+        entry = m_impl->layerCache.get(layerKey);
+    }
+    if (!entry) return false;
+
+    const bool needAlloc = (entry->fbo == 0u || entry->tex == 0u || pw > entry->capW || ph > entry->capH);
+    if (needAlloc) {
+        m_impl->FreeLayerGpu(*entry);
+        const keel::u32 capW = ((pw + 31u) & ~31u);
+        const keel::u32 capH = ((ph + 31u) & ~31u);
+        if (!m_impl->CreateColorFbo(entry->fbo, entry->tex, capW, capH, nullptr)) {
+            m_impl->FreeLayerGpu(*entry);
+            return false;
+        }
+        entry->capW = capW;
+        entry->capH = capH;
+    }
+
+    // Save outer canvas state so baking is 100% isolated from caller transforms/clips/FBOs
+    const keel::u32 savedFbW = m_impl->fbWidth;
+    const keel::u32 savedFbH = m_impl->fbHeight;
+    const keel::f32 savedScale = m_impl->scale;
+    const keel::f32 savedXfScale = m_impl->xfScale;
+    const Vec2 savedXfOffset = m_impl->xfOffset;
+    auto savedTransforms = keel::move(m_impl->transformStack);
+    auto savedClips = keel::move(m_impl->clipStack);
+    auto savedRounded = keel::move(m_impl->roundedClipStack);
+    auto savedRoundedTable = keel::move(m_impl->roundedClipTable);
+    const bool savedSceneFbo = m_impl->renderingToSceneFbo;
+    const GLuint savedTargetFbo = m_impl->activeTargetFbo;
+    const auto savedScissor = m_impl->curScissor;
+    const keel::u16 savedRoundedIdx = m_impl->curRoundedClipIdx;
+
+    auto& gl = m_impl->gl;
+    m_impl->fbWidth = pw;
+    m_impl->fbHeight = ph;
+    m_impl->scale = eff;
+    m_impl->xfScale = 1.0f;
+    m_impl->xfOffset = {0.0f, 0.0f};
+    m_impl->transformStack.clear();
+    m_impl->clipStack.clear();
+    m_impl->roundedClipStack.clear();
+    m_impl->roundedClipTable.clear();
+    m_impl->roundedClipTable.push_back(Impl::RoundedClipSnapshot{});
+    m_impl->curRoundedClipIdx = 0u;
+    m_impl->renderingToSceneFbo = false;
+    m_impl->activeTargetFbo = entry->fbo;
+    m_impl->RefreshClipState();
+
+    gl.BindFramebuffer(kGlFramebuffer, entry->fbo);
+    gl.Viewport(0, 0, keel::as<GLsizei>(pw), keel::as<GLsizei>(ph));
+    gl.Disable(kGlScissorTest);
+    gl.Disable(kGlDepthTest);
+    gl.Disable(kGlStencilTest);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    gl.Clear(kGlColorBufferBit);
+    gl.Enable(kGlBlend);
+    gl.BlendEquation(kGlFuncAdd);
+    gl.BlendFuncSeparate(kGlSrcAlpha, kGlOneMinusSrcAlpha, kGlOne, kGlOneMinusSrcAlpha);
+
+    localCommands.Replay(*this);
+    m_impl->FlushAll();
+
+    // Restore outer canvas state
+    m_impl->fbWidth = savedFbW;
+    m_impl->fbHeight = savedFbH;
+    m_impl->scale = savedScale;
+    m_impl->xfScale = savedXfScale;
+    m_impl->xfOffset = savedXfOffset;
+    m_impl->transformStack = keel::move(savedTransforms);
+    m_impl->clipStack = keel::move(savedClips);
+    m_impl->roundedClipStack = keel::move(savedRounded);
+    m_impl->roundedClipTable = keel::move(savedRoundedTable);
+    m_impl->curRoundedClipIdx = savedRoundedIdx;
+    m_impl->renderingToSceneFbo = savedSceneFbo;
+    m_impl->activeTargetFbo = savedTargetFbo;
+    m_impl->curScissor = savedScissor;
+    m_impl->RefreshClipState();
+
+    gl.BindFramebuffer(kGlFramebuffer, m_impl->CurrentDrawFbo());
+    gl.Viewport(0, 0, keel::as<GLsizei>(savedFbW), keel::as<GLsizei>(savedFbH));
+    m_impl->ApplyClip();
+    gl.Enable(kGlBlend);
+    gl.BlendEquation(kGlFuncAdd);
+    gl.BlendFuncSeparate(kGlSrcAlpha, kGlOneMinusSrcAlpha, kGlOne, kGlOneMinusSrcAlpha);
+
+    entry->activeW = pw;
+    entry->activeH = ph;
+    entry->stateHash = stateHash;
+    entry->lastUsedFrame = m_impl->frameCounter;
+    entry->valid = true;
+    return true;
+}
+
+void GlEs3Canvas::InvalidateCachedLayer(keel::u64 layerKey) noexcept {
+    if (!m_impl) return;
+    if (auto* entry = m_impl->layerCache.get(layerKey)) {
+        m_impl->FreeLayerGpu(*entry);
+        m_impl->layerCache.remove(layerKey);
+    }
+}
+
 void GlEs3Canvas::DrawPath(const VectorPath& path, const PathPaint& paint) {
     if (!m_impl->initialized || path.Empty()) return;
 
@@ -4844,6 +5619,24 @@ void GlEs3Canvas::TrimCaches() noexcept {
     if (m_impl->initialized && !m_impl->usedGlassPrevFrame && !m_impl->usedGlassThisFrame &&
         m_impl->sceneFbo != 0u) {
         m_impl->ReleaseGlassFbos();
+    }
+    if (m_impl->initialized && m_impl->resolveFbo3d != 0u && !m_impl->used3dThisFrame &&
+        m_impl->last3dUsedFrame + 2u < m_impl->frameCounter) {
+        m_impl->Release3dFbos();
+    }
+    if (m_impl->initialized && !m_impl->layerCache.empty()) {
+        keel::SmallArray<keel::u64, 16> staleLayers;
+        for (auto [lk, lv] : m_impl->layerCache) {
+            if (lv.lastUsedFrame + Impl::kCachedLayerIdleFrames < m_impl->frameCounter) {
+                m_impl->FreeLayerGpu(lv);
+                if (staleLayers.size() < staleLayers.capacity()) {
+                    staleLayers.push_back(lk);
+                }
+            }
+        }
+        for (keel::u64 lk : staleLayers) {
+            m_impl->layerCache.remove(lk);
+        }
     }
 
     // Evict GPU shader textures for widgets that are no longer active on screen

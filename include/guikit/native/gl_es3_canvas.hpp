@@ -12,7 +12,7 @@ namespace guikit::native {
 /// textured quads, FreeType glyph atlas) plus a triangulated path/polygon renderer.
 /// Zero external GL loader dependencies (`glad`/`glew` not required); all GL entry points
 /// are resolved dynamically through `GlProcAddressFn`.
-class GlEs3Canvas final : public ICanvas, public IGpuPassRenderer {
+class GlEs3Canvas final : public ICanvas, public IGpuPassRenderer, public IRetainedLayerCanvas {
 public:
     explicit GlEs3Canvas(GlProcAddressFn procLoader, bool loadDefaultFonts = true);
     ~GlEs3Canvas() override;
@@ -22,6 +22,20 @@ public:
 
     [[nodiscard]] IGpuPassRenderer* QueryGpuPassRenderer() noexcept override { return this; }
     [[nodiscard]] const IGpuPassRenderer* QueryGpuPassRenderer() const noexcept override { return this; }
+
+    [[nodiscard]] IRetainedLayerCanvas* QueryRetainedLayerCanvas() noexcept override { return this; }
+    [[nodiscard]] const IRetainedLayerCanvas* QueryRetainedLayerCanvas() const noexcept override { return this; }
+
+    // IRetainedLayerCanvas
+    [[nodiscard]] bool IsCachedLayerValid(
+        keel::u64 layerKey,
+        keel::u64 stateHash,
+        Vec2 logicalSize,
+        keel::f32 scale
+    ) const noexcept override;
+    [[nodiscard]] bool DrawCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Rect destRect) override;
+    bool BakeCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Vec2 logicalSize, const DrawList& localCommands) override;
+    void InvalidateCachedLayer(keel::u64 layerKey) noexcept override;
 
     /// Returns true if OpenGL entry points, shaders, and GPU buffers initialized successfully.
     [[nodiscard]] bool IsInitialized() const noexcept;
@@ -141,6 +155,8 @@ public:
         Color stroke = Color(0, 0, 0, 0),
         keel::f32 strokeWidth = 0.0f
     ) override;
+    void DrawTriangles(keel::ArrayRef<ColoredVertex2D> vertices) override;
+    void DrawScene3D(const Scene3DPassDesc& scene) override;
     void DrawPath(const VectorPath& path, const PathPaint& paint) override;
 
     Vec2 GetImageSize(keel::StringRef source) override;

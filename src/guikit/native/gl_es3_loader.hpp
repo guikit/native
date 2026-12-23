@@ -32,11 +32,13 @@ using GLuint64 = keel::u64;
 static constexpr GLenum kGlFalse = 0u;
 static constexpr GLenum kGlTrue = 1u;
 
+static constexpr GLbitfield kGlDepthBufferBit = 0x00000100u;
 static constexpr GLbitfield kGlColorBufferBit = 0x00004000u;
 static constexpr GLbitfield kGlStencilBufferBit = 0x00000400u;
 
 static constexpr GLenum kGlTriangles = 0x0004u;
 static constexpr GLenum kGlUnsignedByte = 0x1401u;
+static constexpr GLenum kGlUnsignedInt = 0x1405u;
 static constexpr GLenum kGlFloat = 0x1406u;
 
 static constexpr GLenum kGlBlend = 0x0BE2u;
@@ -49,6 +51,7 @@ static constexpr GLenum kGlUnpackAlignment = 0x0CF5u;
 
 static constexpr GLenum kGlZero = 0u;
 static constexpr GLenum kGlOne = 1u;
+static constexpr GLenum kGlLequal = 0x0203u;
 static constexpr GLenum kGlNotEqual = 0x0205u;
 static constexpr GLenum kGlAlways = 0x0207u;
 static constexpr GLenum kGlFront = 0x0404u;
@@ -74,13 +77,16 @@ static constexpr GLenum kGlReadFramebuffer = 0x8CA8u;
 static constexpr GLenum kGlDrawFramebuffer = 0x8CA9u;
 static constexpr GLenum kGlRenderbuffer = 0x8D41u;
 static constexpr GLenum kGlColorAttachment0 = 0x8CE0u;
+static constexpr GLenum kGlDepthStencilAttachment = 0x821Au;
 static constexpr GLenum kGlStencilAttachment = 0x8D20u;
+static constexpr GLenum kGlDepth24Stencil8 = 0x88F0u;
 static constexpr GLenum kGlStencilIndex8 = 0x8D48u;
 static constexpr GLenum kGlFramebufferComplete = 0x8CD5u;
 static constexpr GLenum kGlStencil = 0x1802u;
 static constexpr GLenum kGlFramebufferAttachmentStencilSize = 0x8217u;
 static constexpr GLenum kGlStencilBits = 0x0D57u;
 static constexpr GLenum kGlSamples = 0x80A9u;
+static constexpr GLenum kGlMaxSamples = 0x8D57u;
 
 static constexpr GLenum kGlTexture2D = 0x0DE1u;
 static constexpr GLenum kGlTexture0 = 0x84C0u;
@@ -101,6 +107,7 @@ static constexpr GLenum kGlRgba8 = 0x8058u;
 static constexpr GLenum kGlRgba32f = 0x8814u;
 
 static constexpr GLenum kGlArrayBuffer = 0x8892u;
+static constexpr GLenum kGlElementArrayBuffer = 0x8893u;
 static constexpr GLenum kGlStreamDraw = 0x88E0u;
 static constexpr GLenum kGlStaticDraw = 0x88E4u;
 
@@ -132,8 +139,12 @@ struct GlEs3Api {
     using PfnEnable = void(GUIKIT_GL_APIENTRY*)(GLenum cap);
     using PfnDisable = void(GUIKIT_GL_APIENTRY*)(GLenum cap);
     using PfnClearColor = void(GUIKIT_GL_APIENTRY*)(GLfloat r, GLfloat g, GLfloat b, GLfloat a);
+    using PfnClearDepthf = void(GUIKIT_GL_APIENTRY*)(GLfloat d);
+    using PfnClearDepth = void(GUIKIT_GL_APIENTRY*)(double d);
     using PfnClearStencil = void(GUIKIT_GL_APIENTRY*)(GLint s);
     using PfnClear = void(GUIKIT_GL_APIENTRY*)(GLbitfield mask);
+    using PfnDepthFunc = void(GUIKIT_GL_APIENTRY*)(GLenum func);
+    using PfnDepthMask = void(GUIKIT_GL_APIENTRY*)(GLboolean flag);
     using PfnColorMask = void(GUIKIT_GL_APIENTRY*)(GLboolean r, GLboolean g, GLboolean b, GLboolean a);
     using PfnStencilFunc = void(GUIKIT_GL_APIENTRY*)(GLenum func, GLint ref, GLuint mask);
     using PfnStencilOp = void(GUIKIT_GL_APIENTRY*)(GLenum sfail, GLenum dpfail, GLenum dppass);
@@ -183,6 +194,7 @@ struct GlEs3Api {
 
     using PfnDrawArrays = void(GUIKIT_GL_APIENTRY*)(GLenum mode, GLint first, GLsizei count);
     using PfnDrawArraysInstanced = void(GUIKIT_GL_APIENTRY*)(GLenum mode, GLint first, GLsizei count, GLsizei instancecount);
+    using PfnDrawElements = void(GUIKIT_GL_APIENTRY*)(GLenum mode, GLsizei count, GLenum type, const void* indices);
 
     using PfnGenTextures = void(GUIKIT_GL_APIENTRY*)(GLsizei n, GLuint* textures);
     using PfnBindTexture = void(GUIKIT_GL_APIENTRY*)(GLenum target, GLuint texture);
@@ -209,6 +221,7 @@ struct GlEs3Api {
     using PfnDeleteRenderbuffers = void(GUIKIT_GL_APIENTRY*)(GLsizei n, const GLuint* renderbuffers);
     using PfnBindRenderbuffer = void(GUIKIT_GL_APIENTRY*)(GLenum target, GLuint renderbuffer);
     using PfnRenderbufferStorage = void(GUIKIT_GL_APIENTRY*)(GLenum target, GLenum internalformat, GLsizei width, GLsizei height);
+    using PfnRenderbufferStorageMultisample = void(GUIKIT_GL_APIENTRY*)(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height);
     using PfnFramebufferRenderbuffer = void(GUIKIT_GL_APIENTRY*)(GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer);
 
     PfnGetString GetString{nullptr};
@@ -220,8 +233,12 @@ struct GlEs3Api {
     PfnEnable Enable{nullptr};
     PfnDisable Disable{nullptr};
     PfnClearColor ClearColor{nullptr};
+    PfnClearDepthf ClearDepthf{nullptr};
+    PfnClearDepth ClearDepth{nullptr};
     PfnClearStencil ClearStencil{nullptr};
     PfnClear Clear{nullptr};
+    PfnDepthFunc DepthFunc{nullptr};
+    PfnDepthMask DepthMask{nullptr};
     PfnColorMask ColorMask{nullptr};
     PfnStencilFunc StencilFunc{nullptr};
     PfnStencilOp StencilOp{nullptr};
@@ -271,6 +288,7 @@ struct GlEs3Api {
 
     PfnDrawArrays DrawArrays{nullptr};
     PfnDrawArraysInstanced DrawArraysInstanced{nullptr};
+    PfnDrawElements DrawElements{nullptr};
 
     PfnGenTextures GenTextures{nullptr};
     PfnBindTexture BindTexture{nullptr};
@@ -297,6 +315,7 @@ struct GlEs3Api {
     PfnDeleteRenderbuffers DeleteRenderbuffers{nullptr};
     PfnBindRenderbuffer BindRenderbuffer{nullptr};
     PfnRenderbufferStorage RenderbufferStorage{nullptr};
+    PfnRenderbufferStorageMultisample RenderbufferStorageMultisample{nullptr};
     PfnFramebufferRenderbuffer FramebufferRenderbuffer{nullptr};
 
     [[nodiscard]] bool HasFramebufferOps() const noexcept {
@@ -304,6 +323,18 @@ struct GlEs3Api {
                FramebufferTexture2D && CheckFramebufferStatus && BlitFramebuffer &&
                GenRenderbuffers && DeleteRenderbuffers && BindRenderbuffer &&
                RenderbufferStorage && FramebufferRenderbuffer;
+    }
+
+    [[nodiscard]] bool HasDepthOps() const noexcept {
+        return DepthFunc && DepthMask && (ClearDepthf || ClearDepth);
+    }
+
+    void ClearDepthBuffer1() const noexcept {
+        if (ClearDepthf) {
+            ClearDepthf(1.0f);
+        } else if (ClearDepth) {
+            ClearDepth(1.0);
+        }
     }
 
     template <typename Fn>
@@ -341,8 +372,12 @@ struct GlEs3Api {
         Enable = ::glEnable;
         Disable = ::glDisable;
         ClearColor = ::glClearColor;
+        ClearDepthf = ::glClearDepthf;
+        ClearDepth = nullptr;
         ClearStencil = ::glClearStencil;
         Clear = ::glClear;
+        DepthFunc = ::glDepthFunc;
+        DepthMask = ::glDepthMask;
         ColorMask = ::glColorMask;
         StencilFunc = ::glStencilFunc;
         StencilOp = ::glStencilOp;
@@ -392,6 +427,7 @@ struct GlEs3Api {
 
         DrawArrays = ::glDrawArrays;
         DrawArraysInstanced = ::glDrawArraysInstanced;
+        DrawElements = ::glDrawElements;
 
         GenTextures = ::glGenTextures;
         BindTexture = ::glBindTexture;
@@ -411,6 +447,7 @@ struct GlEs3Api {
         DeleteRenderbuffers = ::glDeleteRenderbuffers;
         BindRenderbuffer = ::glBindRenderbuffer;
         RenderbufferStorage = ::glRenderbufferStorage;
+        RenderbufferStorageMultisample = ::glRenderbufferStorageMultisample;
         FramebufferRenderbuffer = ::glFramebufferRenderbuffer;
         return true;
 #else
@@ -435,8 +472,12 @@ struct GlEs3Api {
         ok = LoadFn(procLoader, "glEnable", Enable) && ok;
         ok = LoadFn(procLoader, "glDisable", Disable) && ok;
         ok = LoadFn(procLoader, "glClearColor", ClearColor) && ok;
+        keel::discard(LoadFn(procLoader, "glClearDepthf", ClearDepthf));
+        keel::discard(LoadFn(procLoader, "glClearDepth", ClearDepth));
         keel::discard(LoadFn(procLoader, "glClearStencil", ClearStencil));
         ok = LoadFn(procLoader, "glClear", Clear) && ok;
+        keel::discard(LoadFn(procLoader, "glDepthFunc", DepthFunc));
+        keel::discard(LoadFn(procLoader, "glDepthMask", DepthMask));
         keel::discard(LoadFn(procLoader, "glColorMask", ColorMask));
         keel::discard(LoadFn(procLoader, "glStencilFunc", StencilFunc));
         keel::discard(LoadFn(procLoader, "glStencilOp", StencilOp));
@@ -486,6 +527,7 @@ struct GlEs3Api {
 
         ok = LoadFn(procLoader, "glDrawArrays", DrawArrays) && ok;
         ok = LoadFn(procLoader, "glDrawArraysInstanced", DrawArraysInstanced) && ok;
+        keel::discard(LoadFn(procLoader, "glDrawElements", DrawElements));
 
         ok = LoadFn(procLoader, "glGenTextures", GenTextures) && ok;
         ok = LoadFn(procLoader, "glBindTexture", BindTexture) && ok;
@@ -514,6 +556,7 @@ struct GlEs3Api {
         keel::discard(LoadFn(procLoader, "glDeleteRenderbuffers", DeleteRenderbuffers));
         keel::discard(LoadFn(procLoader, "glBindRenderbuffer", BindRenderbuffer));
         keel::discard(LoadFn(procLoader, "glRenderbufferStorage", RenderbufferStorage));
+        keel::discard(LoadFn(procLoader, "glRenderbufferStorageMultisample", RenderbufferStorageMultisample));
         keel::discard(LoadFn(procLoader, "glFramebufferRenderbuffer", FramebufferRenderbuffer));
         return ok;
 #endif
