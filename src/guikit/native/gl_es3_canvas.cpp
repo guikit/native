@@ -4854,6 +4854,68 @@ bool GlEs3Canvas::DrawCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Rect 
     return true;
 }
 
+bool GlEs3Canvas::IsCachedLayerValidScaled(
+    keel::u64 layerKey,
+    keel::u64 stateHash,
+    keel::u32* outBakedPxW,
+    keel::u32* outBakedPxH
+) const noexcept {
+    if (!m_impl || !m_impl->initialized || !m_impl->fboSupported) return false;
+    const auto* entry = m_impl->layerCache.get(layerKey);
+    if (!entry || !entry->valid || entry->tex == 0u || entry->stateHash != stateHash ||
+        entry->activeW == 0u || entry->activeH == 0u) {
+        return false;
+    }
+    if (outBakedPxW != nullptr) *outBakedPxW = entry->activeW;
+    if (outBakedPxH != nullptr) *outBakedPxH = entry->activeH;
+    return true;
+}
+
+bool GlEs3Canvas::DrawCachedLayerScaled(
+    keel::u64 layerKey,
+    keel::u64 stateHash,
+    Rect destRect,
+    keel::f32 maxScaleRatio
+) {
+    if (!m_impl || !m_impl->initialized || !m_impl->fboSupported) return false;
+    if (destRect.w <= 0.5f || destRect.h <= 0.5f) return false;
+    auto* entry = m_impl->layerCache.get(layerKey);
+    if (!entry || !entry->valid || entry->tex == 0u || entry->stateHash != stateHash ||
+        entry->activeW == 0u || entry->activeH == 0u) {
+        return false;
+    }
+    const keel::f32 eff = m_impl->EffScale();
+    const keel::u32 pw = keel::as<keel::u32>(keel::max(1, keel::round_i32(destRect.w * eff)));
+    const keel::u32 ph = keel::as<keel::u32>(keel::max(1, keel::round_i32(destRect.h * eff)));
+    if (maxScaleRatio > 1.0f) {
+        const keel::f32 rx = keel::as<keel::f32>(pw) / keel::as<keel::f32>(entry->activeW);
+        const keel::f32 ry = keel::as<keel::f32>(ph) / keel::as<keel::f32>(entry->activeH);
+        const keel::f32 invMax = 1.0f / maxScaleRatio;
+        if (rx > maxScaleRatio || rx < invMax || ry > maxScaleRatio || ry < invMax) {
+            return false;
+        }
+    }
+
+    entry->lastUsedFrame = m_impl->frameCounter;
+    const Rect pr = m_impl->PxRect(destRect);
+    const keel::f32 capW = keel::max(1.0f, keel::as<keel::f32>(entry->capW));
+    const keel::f32 capH = keel::max(1.0f, keel::as<keel::f32>(entry->capH));
+    const keel::f32 uMax = (pw != entry->activeW && entry->activeW < entry->capW && entry->activeW > 1u)
+        ? ((keel::as<keel::f32>(entry->activeW) - 0.5f) / capW)
+        : (keel::as<keel::f32>(entry->activeW) / capW);
+    const keel::f32 vTop = (ph != entry->activeH && entry->activeH < entry->capH && entry->activeH > 1u)
+        ? ((keel::as<keel::f32>(entry->activeH) - 0.5f) / capH)
+        : (keel::as<keel::f32>(entry->activeH) / capH);
+    m_impl->PushQuad(QuadInstance{
+        pr.x, pr.y, pr.w, pr.h,
+        0.0f, vTop, uMax, 0.0f,
+        1.0f, 1.0f, 1.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, kModeTexture, kTexModePremul
+    }, entry->tex);
+    return true;
+}
+
 bool GlEs3Canvas::BakeCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Vec2 logicalSize, const DrawList& localCommands) {
     if (!m_impl || !m_impl->initialized || !m_impl->fboSupported) return false;
     if (logicalSize.x <= 0.5f || logicalSize.y <= 0.5f) return false;

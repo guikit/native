@@ -33,7 +33,14 @@ public:
         Vec2 logicalSize,
         keel::f32 scale
     ) const noexcept override;
+    [[nodiscard]] bool IsCachedLayerValidScaled(
+        keel::u64 layerKey,
+        keel::u64 stateHash,
+        keel::u32* outBakedPxW = nullptr,
+        keel::u32* outBakedPxH = nullptr
+    ) const noexcept override;
     [[nodiscard]] bool DrawCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Rect destRect) override;
+    [[nodiscard]] bool DrawCachedLayerScaled(keel::u64 layerKey, keel::u64 stateHash, Rect destRect, keel::f32 maxScaleRatio = 1.75f) override;
     bool BakeCachedLayer(keel::u64 layerKey, keel::u64 stateHash, Vec2 logicalSize, const DrawList& localCommands) override;
     void InvalidateCachedLayer(keel::u64 layerKey) noexcept override;
 
