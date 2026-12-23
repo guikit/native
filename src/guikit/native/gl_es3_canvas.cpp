@@ -1591,8 +1591,8 @@ struct GlEs3Canvas::Impl {
         keel::u64 lastUsedFrame{0};
         bool valid{false};
     };
-    static constexpr keel::usize kMaxCachedLayers = 24u;
-    static constexpr keel::u64 kMaxCachedLayerBytes = 128u * 1024u * 1024u;
+    static constexpr keel::usize kMaxCachedLayers = 32u;
+    static constexpr keel::u64 kMaxCachedLayerBytes = 256u * 1024u * 1024u;
     static constexpr keel::u64 kCachedLayerIdleFrames = 120u;
     keel::HashMap<keel::u64, CachedGpuLayer> layerCache;
 
@@ -5625,16 +5625,18 @@ void GlEs3Canvas::TrimCaches() noexcept {
         m_impl->Release3dFbos();
     }
     if (m_impl->initialized && !m_impl->layerCache.empty()) {
-        keel::SmallArray<keel::u64, 16> staleLayers;
-        for (auto [lk, lv] : m_impl->layerCache) {
+        keel::SmallArray<keel::u64, Impl::kMaxCachedLayers> staleLayers;
+        for (const auto& [lk, lv] : m_impl->layerCache) {
             if (lv.lastUsedFrame + Impl::kCachedLayerIdleFrames < m_impl->frameCounter) {
-                m_impl->FreeLayerGpu(lv);
                 if (staleLayers.size() < staleLayers.capacity()) {
                     staleLayers.push_back(lk);
                 }
             }
         }
         for (keel::u64 lk : staleLayers) {
+            if (auto* victim = m_impl->layerCache.get(lk)) {
+                m_impl->FreeLayerGpu(*victim);
+            }
             m_impl->layerCache.remove(lk);
         }
     }
