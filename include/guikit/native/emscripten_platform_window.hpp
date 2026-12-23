@@ -57,6 +57,19 @@ public:
     FileDialogResult ShowFileDialog(const FileDialogOptions& opts) override;
     MessageBoxChoice ShowMessageBox(const MessageBoxOptions& opts) override;
 
+    [[nodiscard]] bool SupportsVirtualFileTransfer() const noexcept override;
+    void ImportVirtualFilesAsync(
+        keel::StringRef destDir,
+        keel::ArrayRef<FileDialogFilter> filters,
+        bool allowMultiple,
+        keel::Function<void(FileDialogResult)> onDone
+    ) override;
+    bool DownloadVirtualFileToHost(
+        keel::StringRef vfsPath,
+        keel::StringRef suggestedName = {}
+    ) const override;
+    void SyncVirtualFilesystem() const noexcept override;
+
     [[nodiscard]] keel::StringRef GetPlatformName() const noexcept override;
 
 private:

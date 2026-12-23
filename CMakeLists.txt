@@ -70,6 +70,7 @@ target_include_directories(guikit_native PUBLIC
 target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_ES3=1)
 if (EMSCRIPTEN)
     target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_EMSCRIPTEN=1)
+    target_link_options(guikit_native INTERFACE "-lidbfs.js")
 elseif (ANDROID)
     target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_ANDROID=1)
     target_link_libraries(guikit_native PRIVATE android EGL GLESv3 log)

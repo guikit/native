@@ -9,6 +9,7 @@
 #include "guikit/context.hpp"
 #include "keel/array.h"
 #include "keel/format.h"
+#include "keel/fs.h"
 #include "keel/math.h"
 #include "keel/string.h"
 #include "keel/time.h"
@@ -254,6 +255,129 @@ EM_JS(void, guikit_js_install_paste_listener, (), {
         });
     }
 });
+
+EM_JS(void, guikit_js_schedule_idbfs_sync, (), {
+    if (typeof window !== 'undefined' && typeof window.__guikitScheduleIdbfsSync === 'function') {
+        window.__guikitScheduleIdbfsSync();
+    }
+});
+
+EM_JS(void, guikit_js_download_file, (const char* namePtr, keel::i32 nameLen, const keel::u8* dataPtr, keel::i32 dataLen), {
+    var dec = new TextDecoder();
+    var fileName = dec.decode(HEAPU8.subarray(namePtr, namePtr + nameLen));
+    var copy = HEAPU8.slice(dataPtr, dataPtr + dataLen);
+    var blob = new Blob([copy], { type: 'application/octet-stream' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function() { URL.revokeObjectURL(url); }, 30000);
+});
+
+EM_JS(void, guikit_js_open_file_input, (const char* acceptPtr, keel::i32 acceptLen, keel::i32 allowMultiple), {
+    var accept = '';
+    if (acceptPtr && acceptLen > 0) {
+        accept = new TextDecoder().decode(HEAPU8.subarray(acceptPtr, acceptPtr + acceptLen));
+    }
+    var inp = document.createElement('input');
+    inp.type = 'file';
+    if (accept.length > 0) inp.accept = accept;
+    if (allowMultiple) inp.multiple = true;
+    inp.style.position = 'fixed';
+    inp.style.left = '-9999px';
+    inp.style.top = '-9999px';
+    document.body.appendChild(inp);
+
+    var cleaned = false;
+    function cleanup() {
+        if (!cleaned) {
+            cleaned = true;
+            if (inp.parentNode) inp.parentNode.removeChild(inp);
+        }
+    }
+
+    inp.addEventListener('cancel', function() {
+        cleanup();
+        _guikit_native_emscripten_import_finish(0);
+    });
+
+    inp.addEventListener('change', function() {
+        var files = inp.files ? Array.prototype.slice.call(inp.files) : [];
+        cleanup();
+        if (files.length === 0) {
+            _guikit_native_emscripten_import_finish(0);
+            return;
+        }
+        var enc = new TextEncoder();
+        var chain = Promise.resolve();
+        files.forEach(function(file) {
+            chain = chain.then(function() {
+                return file.arrayBuffer().then(function(buf) {
+                    var u8 = new Uint8Array(buf);
+                    var dataPtr = _guikit_native_emscripten_import_alloc(u8.length);
+                    if (u8.length > 0 && !dataPtr) return;
+                    if (u8.length > 0) HEAPU8.set(u8, dataPtr);
+                    var nameBytes = enc.encode(file.name || 'imported.bin');
+                    var namePtr = _guikit_native_emscripten_import_name_alloc(nameBytes.length);
+                    if (nameBytes.length > 0 && namePtr) {
+                        HEAPU8.set(nameBytes, namePtr);
+                    }
+                    _guikit_native_emscripten_import_commit_file(nameBytes.length, u8.length);
+                }).catch(function() {});
+            });
+        });
+        chain.then(function() {
+            _guikit_native_emscripten_import_finish(1);
+        });
+    });
+
+    inp.click();
+});
+
+EM_JS(void, guikit_js_install_drop_listener, (), {
+    if (!window.__guikitDropInstalled) {
+        window.__guikitDropInstalled = true;
+        window.addEventListener('dragover', function(ev) {
+            if (ev.dataTransfer && ev.dataTransfer.types && Array.prototype.indexOf.call(ev.dataTransfer.types, 'Files') >= 0) {
+                ev.preventDefault();
+                ev.dataTransfer.dropEffect = 'copy';
+            }
+        });
+        window.addEventListener('drop', function(ev) {
+            var files = (ev.dataTransfer && ev.dataTransfer.files) ? Array.prototype.slice.call(ev.dataTransfer.files) : [];
+            if (files.length === 0) return;
+            ev.preventDefault();
+            var cx = ev.clientX || 0;
+            var cy = ev.clientY || 0;
+            var enc = new TextEncoder();
+            _guikit_native_emscripten_drop_begin();
+            var chain = Promise.resolve();
+            files.forEach(function(file) {
+                chain = chain.then(function() {
+                    return file.arrayBuffer().then(function(buf) {
+                        var u8 = new Uint8Array(buf);
+                        var dataPtr = _guikit_native_emscripten_import_alloc(u8.length);
+                        if (u8.length > 0 && !dataPtr) return;
+                        if (u8.length > 0) HEAPU8.set(u8, dataPtr);
+                        var nameBytes = enc.encode(file.name || 'dropped.bin');
+                        var namePtr = _guikit_native_emscripten_import_name_alloc(nameBytes.length);
+                        if (nameBytes.length > 0 && namePtr) {
+                            HEAPU8.set(nameBytes, namePtr);
+                        }
+                        _guikit_native_emscripten_drop_commit_file(nameBytes.length, u8.length);
+                    }).catch(function() {});
+                });
+            });
+            chain.then(function() {
+                _guikit_native_emscripten_drop_finish(cx, cy);
+            });
+        });
+    }
+});
 // clang-format on
 
 void QueryCanvasRectOriginCss(keel::f64& outLeft, keel::f64& outTop) noexcept {
@@ -271,9 +395,71 @@ void WriteBrowserClipboardAsync(const char* utf8Text, keel::usize len) noexcept 
 }
 
 using PasteCallbackFn = void(*)(void* userData, keel::StringRef utf8Text);
+using DropCallbackFn = void(*)(void* userData, keel::ArrayRef<keel::String> paths, keel::f64 clientX, keel::f64 clientY);
+using WakeCallbackFn = void(*)(void* userData);
 void* g_pasteUserData = nullptr;
 PasteCallbackFn g_pasteCallback = nullptr;
+DropCallbackFn g_dropCallback = nullptr;
+WakeCallbackFn g_wakeCallback = nullptr;
 keel::Array<char> g_pasteScratch;
+
+keel::Array<keel::u8> g_importDataScratch;
+keel::Array<char> g_importNameScratch;
+keel::String g_importDestDir;
+keel::Array<keel::String> g_importPaths;
+keel::Function<void(FileDialogResult)> g_importCallback;
+keel::Array<keel::String> g_dropPaths;
+
+[[nodiscard]] keel::String BuildHtmlAcceptAttribute(keel::ArrayRef<FileDialogFilter> filters) {
+    keel::String accept;
+    for (keel::usize i = 0u; i < filters.size(); ++i) {
+        const keel::StringRef pat = filters[i].pattern;
+        keel::usize pos = 0u;
+        while (pos < pat.size()) {
+            keel::usize end = pos;
+            while (end < pat.size() && pat[end] != ';' && pat[end] != ',') {
+                ++end;
+            }
+            const keel::StringRef tok = pat.substr(pos, end - pos).trim();
+            if (tok == "*" || tok == "*.*") {
+                return {};
+            }
+            if (tok.starts_with("*.")) {
+                const keel::StringRef ext = tok.substr(1u);
+                if (ext.size() >= 2u) {
+                    if (!accept.empty()) {
+                        accept.push_back(',');
+                    }
+                    accept.append(ext);
+                }
+            }
+            pos = end + 1u;
+        }
+    }
+    return accept;
+}
+
+[[nodiscard]] keel::String StageIncomingVfsFile(keel::StringRef destDir, keel::i32 nameLen, keel::i32 dataLen) {
+    if (nameLen <= 0 || keel::as<keel::usize>(nameLen) > g_importNameScratch.size()) {
+        return {};
+    }
+    const keel::StringRef rawName(g_importNameScratch.data(), keel::as<keel::usize>(nameLen));
+    const keel::StringRef safeBase = keel::path_basename(rawName);
+    if (safeBase.empty() || safeBase == "." || safeBase == ".." || safeBase == "/") {
+        return {};
+    }
+    const keel::usize byteCount = (dataLen > 0) ? keel::as<keel::usize>(dataLen) : 0u;
+    if (byteCount > g_importDataScratch.size()) {
+        return {};
+    }
+    keel::discard(keel::fs_create_dirs(destDir));
+    keel::String destPath = keel::path_normalize(keel::path_join_buf(destDir, safeBase).as_ref());
+    const keel::ByteRef bytes(byteCount > 0u ? g_importDataScratch.data() : nullptr, byteCount);
+    if (!keel::fs_write_file(destPath.as_ref(), bytes).is_ok()) {
+        return {};
+    }
+    return destPath;
+}
 
 } // namespace
 
@@ -293,6 +479,82 @@ void guikit_native_emscripten_paste_commit(keel::i32 byteLen) {
     if (g_pasteCallback && g_pasteUserData && byteLen > 0 &&
         keel::as<keel::usize>(byteLen) <= g_pasteScratch.size()) {
         g_pasteCallback(g_pasteUserData, keel::StringRef(g_pasteScratch.data(), keel::as<keel::usize>(byteLen)));
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
+keel::u8* guikit_native_emscripten_import_alloc(keel::i32 byteLen) {
+    if (byteLen <= 0) {
+        g_importDataScratch.clear();
+        return nullptr;
+    }
+    if (byteLen > 256 * 1024 * 1024) {
+        return nullptr;
+    }
+    g_importDataScratch.resize(keel::as<keel::usize>(byteLen), 0u);
+    return g_importDataScratch.data();
+}
+
+EMSCRIPTEN_KEEPALIVE
+char* guikit_native_emscripten_import_name_alloc(keel::i32 byteLen) {
+    if (byteLen <= 0 || byteLen > 4096) {
+        return nullptr;
+    }
+    g_importNameScratch.resize(keel::as<keel::usize>(byteLen), '\0');
+    return g_importNameScratch.data();
+}
+
+EMSCRIPTEN_KEEPALIVE
+void guikit_native_emscripten_import_commit_file(keel::i32 nameLen, keel::i32 dataLen) {
+    const keel::String targetDir = g_importDestDir.empty() ? keel::String::from("/examples") : g_importDestDir.clone();
+    keel::String saved = StageIncomingVfsFile(targetDir.as_ref(), nameLen, dataLen);
+    if (!saved.empty()) {
+        g_importPaths.push_back(keel::move(saved));
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
+void guikit_native_emscripten_import_finish(keel::i32 accepted) {
+    g_importDataScratch.clear();
+    g_importNameScratch.clear();
+    auto cb = keel::move(g_importCallback);
+    g_importCallback = {};
+    keel::Array<keel::String> paths = keel::move(g_importPaths);
+    g_importPaths.clear();
+    const bool ok = (accepted != 0) && !paths.empty();
+    if (ok) {
+        guikit_js_schedule_idbfs_sync();
+    }
+    if (cb) {
+        cb(FileDialogResult{.accepted = ok, .supported = true, .paths = keel::move(paths)});
+    }
+    if (g_wakeCallback && g_pasteUserData) {
+        g_wakeCallback(g_pasteUserData);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
+void guikit_native_emscripten_drop_begin() {
+    g_dropPaths.clear();
+    keel::discard(keel::fs_create_dirs("/tmp/.guikit_drop"));
+}
+
+EMSCRIPTEN_KEEPALIVE
+void guikit_native_emscripten_drop_commit_file(keel::i32 nameLen, keel::i32 dataLen) {
+    keel::String saved = StageIncomingVfsFile("/tmp/.guikit_drop", nameLen, dataLen);
+    if (!saved.empty()) {
+        g_dropPaths.push_back(keel::move(saved));
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
+void guikit_native_emscripten_drop_finish(keel::f64 clientX, keel::f64 clientY) {
+    g_importDataScratch.clear();
+    g_importNameScratch.clear();
+    keel::Array<keel::String> dropped = keel::move(g_dropPaths);
+    g_dropPaths.clear();
+    if (!dropped.empty() && g_dropCallback && g_pasteUserData) {
+        g_dropCallback(g_pasteUserData, dropped.as_ref(), clientX, clientY);
     }
 }
 
@@ -577,6 +839,30 @@ struct EmscriptenPlatformWindow::Impl {
         }
     }
 
+    static void DispatchDropThunk(void* ud, keel::ArrayRef<keel::String> paths, keel::f64 clientX, keel::f64 clientY) {
+        auto* self = static_cast<Impl*>(ud);
+        if (!self || !self->ui || paths.empty()) return;
+        keel::Array<keel::StringRef> refs;
+        refs.reserve(paths.size());
+        for (keel::usize i = 0u; i < paths.size(); ++i) {
+            refs.push_back(paths[i].as_ref());
+        }
+        self->ui->OnFilesDropped(refs.as_ref(), self->ClientToPhysical(clientX, clientY));
+        self->wakeRequested = true;
+        self->hadEventSinceLastStep = true;
+        self->ui->RequestRepaint(2);
+    }
+
+    static void DispatchWakeThunk(void* ud) {
+        auto* self = static_cast<Impl*>(ud);
+        if (!self) return;
+        self->wakeRequested = true;
+        self->hadEventSinceLastStep = true;
+        if (self->ui) {
+            self->ui->RequestRepaint(2);
+        }
+    }
+
     void DestroyAll() noexcept {
         alive = false;
         UnregisterDomCallbacks();
@@ -679,7 +965,10 @@ bool EmscriptenPlatformWindow::Create(
 
     g_pasteUserData = rawImpl;
     g_pasteCallback = &Impl::DispatchPasteThunk;
+    g_dropCallback = &Impl::DispatchDropThunk;
+    g_wakeCallback = &Impl::DispatchWakeThunk;
     guikit_js_install_paste_listener();
+    guikit_js_install_drop_listener();
 
     ui.SetClipboardCallbacks(
         [rawImpl]() -> keel::String { return rawImpl->clipboardText.clone(); },
@@ -699,6 +988,9 @@ void EmscriptenPlatformWindow::Destroy() noexcept {
         if (g_pasteUserData == m_impl.get()) {
             g_pasteUserData = nullptr;
             g_pasteCallback = nullptr;
+            g_dropCallback = nullptr;
+            g_wakeCallback = nullptr;
+            g_importCallback = {};
         }
         m_impl->DestroyAll();
     }
@@ -871,6 +1163,67 @@ MessageBoxChoice EmscriptenPlatformWindow::ShowMessageBox(const MessageBoxOption
     return (opts.buttons == MessageBoxButtons::YesNo) ? MessageBoxChoice::No : MessageBoxChoice::Cancel;
 }
 
+bool EmscriptenPlatformWindow::SupportsVirtualFileTransfer() const noexcept {
+    return true;
+}
+
+void EmscriptenPlatformWindow::ImportVirtualFilesAsync(
+    keel::StringRef destDir,
+    keel::ArrayRef<FileDialogFilter> filters,
+    bool allowMultiple,
+    keel::Function<void(FileDialogResult)> onDone
+) {
+    if (g_importCallback) {
+        auto prev = keel::move(g_importCallback);
+        g_importCallback = {};
+        prev(FileDialogResult{.accepted = false, .supported = true, .paths = {}});
+    }
+    if (!destDir.empty()) {
+        g_importDestDir = keel::path_normalize(destDir);
+    } else if (keel::fs_is_dir("/examples")) {
+        g_importDestDir = keel::String::from("/examples");
+    } else {
+        g_importDestDir = keel::String::from("/");
+    }
+    keel::discard(keel::fs_create_dirs(g_importDestDir.as_ref()));
+    g_importPaths.clear();
+    g_importCallback = keel::move(onDone);
+
+    const keel::String accept = BuildHtmlAcceptAttribute(filters);
+    guikit_js_open_file_input(
+        accept.data(),
+        keel::as<keel::i32>(accept.size()),
+        allowMultiple ? 1 : 0
+    );
+}
+
+bool EmscriptenPlatformWindow::DownloadVirtualFileToHost(
+    keel::StringRef vfsPath,
+    keel::StringRef suggestedName
+) const {
+    if (vfsPath.empty()) {
+        return false;
+    }
+    auto dataRes = keel::fs_read_file(vfsPath);
+    if (!dataRes.is_ok()) {
+        return false;
+    }
+    const keel::StringRef base = !suggestedName.empty() ? suggestedName : keel::path_basename(vfsPath);
+    const keel::String fileName = base.empty() ? keel::String::from("download.bin") : keel::String::from(base);
+    const auto& bytes = dataRes.value();
+    guikit_js_download_file(
+        fileName.c_str(),
+        keel::as<keel::i32>(fileName.size()),
+        bytes.data(),
+        keel::as<keel::i32>(bytes.size())
+    );
+    return true;
+}
+
+void EmscriptenPlatformWindow::SyncVirtualFilesystem() const noexcept {
+    guikit_js_schedule_idbfs_sync();
+}
+
 keel::StringRef EmscriptenPlatformWindow::GetPlatformName() const noexcept {
     return "Emscripten + WebGL2";
 }
@@ -909,6 +1262,19 @@ bool EmscriptenPlatformWindow::SupportsCustomTitleBar() const noexcept { return 
 bool EmscriptenPlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult EmscriptenPlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice EmscriptenPlatformWindow::ShowMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }
+bool EmscriptenPlatformWindow::SupportsVirtualFileTransfer() const noexcept { return false; }
+void EmscriptenPlatformWindow::ImportVirtualFilesAsync(
+    keel::StringRef,
+    keel::ArrayRef<FileDialogFilter>,
+    bool,
+    keel::Function<void(FileDialogResult)> onDone
+) {
+    if (onDone) {
+        onDone(FileDialogResult{.accepted = false, .supported = false, .paths = {}});
+    }
+}
+bool EmscriptenPlatformWindow::DownloadVirtualFileToHost(keel::StringRef, keel::StringRef) const { return false; }
+void EmscriptenPlatformWindow::SyncVirtualFilesystem() const noexcept {}
 keel::StringRef EmscriptenPlatformWindow::GetPlatformName() const noexcept { return "Emscripten (Unavailable)"; }
 
 #endif // __EMSCRIPTEN__
