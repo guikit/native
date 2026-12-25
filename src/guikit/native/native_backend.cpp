@@ -205,11 +205,7 @@ keel::UniquePtr<IPlatformWindow> CreateNativePlatformWindow(NativePlatform platf
 }
 
 keel::UniquePtr<ICanvas> CreateGlEs3Canvas(GlProcAddressFn procLoader, bool loadDefaultFonts) {
-    auto canvas = keel::make_unique<GlEs3Canvas>(procLoader, loadDefaultFonts);
-    if (!canvas->IsInitialized()) {
-        return nullptr;
-    }
-    return canvas;
+    return guikit::gl::CreateGlEs3Canvas(procLoader, loadDefaultFonts);
 }
 
 void RegisterNativePlatform(NativePlatform platform, NativeRenderer renderer) noexcept {

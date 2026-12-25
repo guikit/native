@@ -2,6 +2,7 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(guikit)
+find_dependency(guikit_gl)
 
 if (@GUIKIT_NATIVE_HAS_TEXT@)
     find_dependency(guikit_text)

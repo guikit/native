@@ -2,7 +2,6 @@
 #include "guikit/backend/vector_backend.hpp"
 #include "guikit/core/assets.hpp"
 #include "../src/guikit/native/android_keymap.hpp"
-#include "../src/guikit/native/image_mipmap.hpp"
 #include "../src/guikit/native/scancode_keymap.hpp"
 #include "keel/keel.h"
 #include "keel/math.h"
@@ -771,100 +770,6 @@ void main() {
                 gl3Win->Destroy();
             }
         }
-    }
-
-    // 6. Linear-light premultiplied mipmap generation tests
-    {
-        using mipmap_detail::BuildPremultipliedMipChain;
-        using mipmap_detail::PackRgba;
-
-        // 6a. Power-of-two (16x16) -> 5 levels (16, 8, 4, 2, 1) and opaque bit-exact level 0
-        keel::Array<keel::u32> pot;
-        pot.resize(16u * 16u);
-        for (keel::u32 i = 0u; i < 16u * 16u; ++i) {
-            pot[i] = PackRgba(93u, 95u, 236u, 255u);
-        }
-        const auto potMips = BuildPremultipliedMipChain(pot.as_ref(), 16u, 16u);
-        CHECK(potMips.size() == 5u);
-        if (potMips.size() == 5u) {
-            CHECK(potMips[0].width == 16u && potMips[0].height == 16u);
-            CHECK(potMips[1].width == 8u && potMips[1].height == 8u);
-            CHECK(potMips[2].width == 4u && potMips[2].height == 4u);
-            CHECK(potMips[3].width == 2u && potMips[3].height == 2u);
-            CHECK(potMips[4].width == 1u && potMips[4].height == 1u);
-            CHECK(potMips[0].premulRgba[0] == PackRgba(93u, 95u, 236u, 255u));
-        }
-
-        // 6b. Odd NPOT (7x5) -> 3 levels (7x5, 3x2, 1x1)
-        keel::Array<keel::u32> npot;
-        npot.resize(7u * 5u);
-        for (keel::u32 i = 0u; i < 7u * 5u; ++i) {
-            npot[i] = ((i & 1u) == 0u) ? PackRgba(255u, 255u, 255u, 255u) : PackRgba(40u, 80u, 200u, 128u);
-        }
-        const auto npotMips = BuildPremultipliedMipChain(npot.as_ref(), 7u, 5u);
-        CHECK(npotMips.size() == 3u);
-        if (npotMips.size() == 3u) {
-            CHECK(npotMips[0].width == 7u && npotMips[0].height == 5u);
-            CHECK(npotMips[1].width == 3u && npotMips[1].height == 2u);
-            CHECK(npotMips[2].width == 1u && npotMips[2].height == 1u);
-            for (const auto& lv : npotMips) {
-                for (keel::u32 px : lv.premulRgba) {
-                    const keel::u8 r = keel::as<keel::u8>(px & 0xFFu);
-                    const keel::u8 g = keel::as<keel::u8>((px >> 8u) & 0xFFu);
-                    const keel::u8 b = keel::as<keel::u8>((px >> 16u) & 0xFFu);
-                    const keel::u8 a = keel::as<keel::u8>((px >> 24u) & 0xFFu);
-                    CHECK(r <= a && g <= a && b <= a);
-                }
-            }
-        }
-
-        // 6c. Half opaque indigo + half transparent black -> no black halo when unpremultiplied
-        keel::Array<keel::u32> edge;
-        edge.resize(2u * 2u);
-        edge[0] = PackRgba(93u, 95u, 236u, 255u);
-        edge[1] = PackRgba(93u, 95u, 236u, 255u);
-        edge[2] = PackRgba(0u, 0u, 0u, 0u);
-        edge[3] = PackRgba(0u, 0u, 0u, 0u);
-        const auto edgeMips = BuildPremultipliedMipChain(edge.as_ref(), 2u, 2u);
-        CHECK(edgeMips.size() == 2u);
-        if (edgeMips.size() == 2u) {
-            const keel::u32 p = edgeMips[1].premulRgba[0];
-            const keel::u8 r = keel::as<keel::u8>(p & 0xFFu);
-            const keel::u8 g = keel::as<keel::u8>((p >> 8u) & 0xFFu);
-            const keel::u8 b = keel::as<keel::u8>((p >> 16u) & 0xFFu);
-            const keel::u8 a = keel::as<keel::u8>((p >> 24u) & 0xFFu);
-            CHECK(a >= 127u && a <= 129u);
-            const keel::f32 af = keel::as<keel::f32>(a) / 255.0f;
-            const keel::i32 ur = keel::as<keel::i32>(keel::floor(keel::as<keel::f32>(r) / af + 0.5f));
-            const keel::i32 ug = keel::as<keel::i32>(keel::floor(keel::as<keel::f32>(g) / af + 0.5f));
-            const keel::i32 ub = keel::as<keel::i32>(keel::floor(keel::as<keel::f32>(b) / af + 0.5f));
-            CHECK(keel::abs(ur - 93) <= 2);
-            CHECK(keel::abs(ug - 95) <= 2);
-            CHECK(keel::abs(ub - 236) <= 2);
-            CHECK(r <= a && g <= a && b <= a);
-        }
-
-        // 6d. White/black checkerboard -> linear-light 0.5 average encodes to sRGB ~188 (not 128)
-        keel::Array<keel::u32> checker;
-        checker.resize(2u * 2u);
-        checker[0] = PackRgba(255u, 255u, 255u, 255u);
-        checker[1] = PackRgba(0u, 0u, 0u, 255u);
-        checker[2] = PackRgba(0u, 0u, 0u, 255u);
-        checker[3] = PackRgba(255u, 255u, 255u, 255u);
-        const auto checkerMips = BuildPremultipliedMipChain(checker.as_ref(), 2u, 2u);
-        CHECK(checkerMips.size() == 2u);
-        if (checkerMips.size() == 2u) {
-            const keel::u32 p = checkerMips[1].premulRgba[0];
-            const keel::u8 r = keel::as<keel::u8>(p & 0xFFu);
-            const keel::u8 g = keel::as<keel::u8>((p >> 8u) & 0xFFu);
-            const keel::u8 b = keel::as<keel::u8>((p >> 16u) & 0xFFu);
-            const keel::u8 a = keel::as<keel::u8>((p >> 24u) & 0xFFu);
-            CHECK(a == 255u);
-            CHECK(r >= 186u && r <= 190u);
-            CHECK(g >= 186u && g <= 190u);
-            CHECK(b >= 186u && b <= 190u);
-        }
-        keel::println("  -> Linear-light premultiplied mipmap tests passed.");
     }
 
     if (g_failures == 0) {

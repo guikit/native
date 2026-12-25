@@ -33,10 +33,19 @@ else()
     endif()
 endif()
 
+if (NOT TARGET guikit::gl)
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/gl/CMakeLists.txt")
+        add_subdirectory(third_party/gl EXCLUDE_FROM_ALL)
+    elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../gl/CMakeLists.txt")
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../gl" "${CMAKE_CURRENT_BINARY_DIR}/gl" EXCLUDE_FROM_ALL)
+    else()
+        find_package(guikit_gl REQUIRED)
+    endif()
+endif()
+
 set(GUIKIT_NATIVE_SOURCES
     src/guikit/native/android_platform_window.cpp
     src/guikit/native/emscripten_platform_window.cpp
-    src/guikit/native/gl_es3_canvas.cpp
     src/guikit/native/wayland_platform_window.cpp
     src/guikit/native/win32_platform_window.cpp
     src/guikit/native/x11_platform_window.cpp
@@ -97,7 +106,7 @@ elseif (WIN32)
 elseif (UNIX AND NOT APPLE AND NOT ANDROID)
     target_compile_definitions(guikit_native PUBLIC GUIKIT_NATIVE_HAS_X11=1 GUIKIT_NATIVE_HAS_WAYLAND=1)
 endif()
-target_link_libraries(guikit_native PUBLIC guikit::core)
+target_link_libraries(guikit_native PUBLIC guikit::core guikit::gl)
 if (GUIKIT_NATIVE_HAS_TEXT AND TARGET guikit::text)
     target_link_libraries(guikit_native PUBLIC guikit::text)
 endif()
