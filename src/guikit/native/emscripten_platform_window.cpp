@@ -1135,6 +1135,14 @@ void EmscriptenPlatformWindow::SetTitle(keel::StringRef title) noexcept {
     emscripten_set_window_title(titleStr.c_str());
 }
 
+bool EmscriptenPlatformWindow::SupportsMultiWindow() const noexcept {
+    return false;
+}
+
+bool EmscriptenPlatformWindow::SupportsWindowClose() const noexcept {
+    return false;
+}
+
 bool EmscriptenPlatformWindow::SupportsCustomTitleBar() const noexcept {
     return false;
 }
@@ -1258,6 +1266,8 @@ void EmscriptenPlatformWindow::SetVsyncEnabled(bool) noexcept {}
 void EmscriptenPlatformWindow::SetCursor(CursorType) noexcept {}
 void EmscriptenPlatformWindow::OpenUrl(keel::StringRef) const noexcept {}
 void EmscriptenPlatformWindow::SetTitle(keel::StringRef) noexcept {}
+bool EmscriptenPlatformWindow::SupportsMultiWindow() const noexcept { return false; }
+bool EmscriptenPlatformWindow::SupportsWindowClose() const noexcept { return false; }
 bool EmscriptenPlatformWindow::SupportsCustomTitleBar() const noexcept { return false; }
 bool EmscriptenPlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult EmscriptenPlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }

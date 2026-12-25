@@ -63,6 +63,8 @@ public:
     void SetWindowBorderColor(keel::Optional<Color> color) noexcept override;
     void StartSystemMove() noexcept override;
     void StartSystemResize(WindowHitRegion edge) noexcept override;
+    [[nodiscard]] bool SupportsMultiWindow() const noexcept override;
+    [[nodiscard]] bool SupportsWindowClose() const noexcept override;
     [[nodiscard]] bool HasOuterResizeFrame() const noexcept override;
     [[nodiscard]] keel::f32 GetTopFrameOverlapDp() const noexcept override;
 

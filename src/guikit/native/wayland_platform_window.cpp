@@ -1556,6 +1556,14 @@ void WaylandPlatformWindow::StartSystemResize(WindowHitRegion edge) noexcept {
     }
 }
 
+bool WaylandPlatformWindow::SupportsMultiWindow() const noexcept {
+    return true;
+}
+
+bool WaylandPlatformWindow::SupportsWindowClose() const noexcept {
+    return true;
+}
+
 bool WaylandPlatformWindow::SupportsFileDialogs() const noexcept {
     return true;
 }
@@ -1620,6 +1628,8 @@ bool WaylandPlatformWindow::IsCustomTitleBar() const noexcept { return false; }
 bool WaylandPlatformWindow::SetCustomTitleBar(bool) noexcept { return false; }
 void WaylandPlatformWindow::StartSystemMove() noexcept {}
 void WaylandPlatformWindow::StartSystemResize(WindowHitRegion) noexcept {}
+bool WaylandPlatformWindow::SupportsMultiWindow() const noexcept { return false; }
+bool WaylandPlatformWindow::SupportsWindowClose() const noexcept { return false; }
 bool WaylandPlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult WaylandPlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice WaylandPlatformWindow::ShowMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }

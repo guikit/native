@@ -1764,6 +1764,14 @@ void X11PlatformWindow::StartSystemResize(WindowHitRegion edge) noexcept {
     }
 }
 
+bool X11PlatformWindow::SupportsMultiWindow() const noexcept {
+    return true;
+}
+
+bool X11PlatformWindow::SupportsWindowClose() const noexcept {
+    return true;
+}
+
 bool X11PlatformWindow::SupportsFileDialogs() const noexcept {
     return true;
 }
@@ -1826,6 +1834,8 @@ bool X11PlatformWindow::IsCustomTitleBar() const noexcept { return false; }
 bool X11PlatformWindow::SetCustomTitleBar(bool) noexcept { return false; }
 void X11PlatformWindow::StartSystemMove() noexcept {}
 void X11PlatformWindow::StartSystemResize(WindowHitRegion) noexcept {}
+bool X11PlatformWindow::SupportsMultiWindow() const noexcept { return false; }
+bool X11PlatformWindow::SupportsWindowClose() const noexcept { return false; }
 bool X11PlatformWindow::SupportsFileDialogs() const noexcept { return false; }
 FileDialogResult X11PlatformWindow::ShowFileDialog(const FileDialogOptions&) { return {.accepted = false, .supported = false, .paths = {}}; }
 MessageBoxChoice X11PlatformWindow::ShowMessageBox(const MessageBoxOptions&) { return MessageBoxChoice::Cancel; }

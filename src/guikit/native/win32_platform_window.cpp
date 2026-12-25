@@ -3008,6 +3008,14 @@ MessageBoxChoice Win32PlatformWindow::ShowMessageBox(const MessageBoxOptions& op
     }
 }
 
+bool Win32PlatformWindow::SupportsMultiWindow() const noexcept {
+    return true;
+}
+
+bool Win32PlatformWindow::SupportsWindowClose() const noexcept {
+    return true;
+}
+
 bool Win32PlatformWindow::SupportsFileManagerReveal() const noexcept {
     return true;
 }
@@ -3091,6 +3099,8 @@ void Win32PlatformWindow::SetWindowCornerStyle(WindowCornerStyle) noexcept {}
 void Win32PlatformWindow::SetWindowBorderColor(keel::Optional<Color>) noexcept {}
 void Win32PlatformWindow::StartSystemMove() noexcept {}
 void Win32PlatformWindow::StartSystemResize(WindowHitRegion) noexcept {}
+bool Win32PlatformWindow::SupportsMultiWindow() const noexcept { return false; }
+bool Win32PlatformWindow::SupportsWindowClose() const noexcept { return false; }
 bool Win32PlatformWindow::HasOuterResizeFrame() const noexcept { return false; }
 keel::f32 Win32PlatformWindow::GetTopFrameOverlapDp() const noexcept { return 0.0f; }
 bool Win32PlatformWindow::SupportsFileDialogs() const noexcept { return false; }
