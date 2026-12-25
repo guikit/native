@@ -279,7 +279,7 @@ EM_JS(void, guikit_js_download_file, (const char* namePtr, keel::i32 nameLen, co
 });
 
 EM_JS(void, guikit_js_open_file_input, (const char* acceptPtr, keel::i32 acceptLen, keel::i32 allowMultiple), {
-    var accept = '';
+    var accept = "";
     if (acceptPtr && acceptLen > 0) {
         accept = new TextDecoder().decode(HEAPU8.subarray(acceptPtr, acceptPtr + acceptLen));
     }
